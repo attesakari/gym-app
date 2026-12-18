@@ -1,0 +1,1119 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { BrandColors as colors } from '@/constants/theme';
+import {
+  archiveCustomExercise,
+  addCustomExercise,
+  EXERCISE_OPTIONS,
+  loadCustomExercises,
+  MUSCLE_GROUPS,
+  renameCustomExercise,
+  type ExerciseOption,
+  type PlannedExercise,
+  type PlannedSet,
+  type MuscleGroupId,
+  type WorkoutTemplate,
+} from '@/utils/workout-templates';
+
+type SetDraft = {
+  reps: string;
+  weightKg: string;
+};
+
+type PlannedExerciseDraft = {
+  exerciseId: string;
+  sets: SetDraft[];
+};
+
+function createWorkoutTemplateId() {
+  return `template-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+type WorkoutTemplateFormProps = {
+  defaultName: string;
+  onCancel: () => void;
+  onSave: (template: WorkoutTemplate) => Promise<void>;
+};
+
+export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTemplateFormProps) {
+  const [name, setName] = useState('');
+  const [plannedExercises, setPlannedExercises] = useState<PlannedExerciseDraft[]>([]);
+  const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
+  const [selectedMuscleGroup, setSelectedMuscleGroup] = useState<MuscleGroupId>('chest');
+  const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
+  const [isAddingCustomExercise, setIsAddingCustomExercise] = useState(false);
+  const [customExerciseName, setCustomExerciseName] = useState('');
+  const [isSavingCustomExercise, setIsSavingCustomExercise] = useState(false);
+  const [customExerciseError, setCustomExerciseError] = useState<string | null>(null);
+  const [editingCustomExerciseId, setEditingCustomExerciseId] = useState<string | null>(null);
+  const [editingCustomExerciseName, setEditingCustomExerciseName] = useState('');
+  const [isSavingCustomEdit, setIsSavingCustomEdit] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const currentExercises = [
+    ...EXERCISE_OPTIONS.filter((exercise) => exercise.muscleGroup === selectedMuscleGroup),
+    ...customExercises.filter(
+      (exercise) =>
+        exercise.muscleGroup === selectedMuscleGroup && exercise.archivedAt === undefined,
+    ),
+  ];
+  const selectedExerciseIds = plannedExercises.map((exercise) => exercise.exerciseId);
+  const arePlannedSetsValid =
+    plannedExercises.length > 0 &&
+    plannedExercises.every(
+      (exercise) =>
+        exercise.sets.length > 0 &&
+        exercise.sets.every((set) => {
+          const reps = Number(set.reps);
+          const weight = set.weightKg.trim() === '' ? null : Number(set.weightKg.replace(',', '.'));
+          return (
+            Number.isInteger(reps) &&
+            reps > 0 &&
+            (weight === null || (Number.isFinite(weight) && weight >= 0))
+          );
+        }),
+    );
+  const canSave = arePlannedSetsValid && !isSaving;
+
+  useEffect(() => {
+    let isMounted = true;
+    loadCustomExercises()
+      .then((savedExercises) => {
+        if (isMounted) setCustomExercises(savedExercises);
+      })
+      .catch((error: unknown) => {
+        if (isMounted) {
+          setCustomExerciseError(
+            error instanceof Error ? error.message : 'Omia liikkeitä ei voitu ladata.',
+          );
+        }
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingCustomExercises(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const toggleExercise = (exerciseId: string) => {
+    setPlannedExercises((selected) =>
+      selected.some((exercise) => exercise.exerciseId === exerciseId)
+        ? selected.filter((exercise) => exercise.exerciseId !== exerciseId)
+        : [
+            ...selected,
+            {
+              exerciseId,
+              sets: [
+                { reps: '8', weightKg: '' },
+                { reps: '8', weightKg: '' },
+                { reps: '8', weightKg: '' },
+              ],
+            },
+          ],
+    );
+    setErrorMessage(null);
+  };
+
+  const updateSet = (
+    exerciseId: string,
+    setIndex: number,
+    field: keyof SetDraft,
+    value: string,
+  ) => {
+    setPlannedExercises((planned) =>
+      planned.map((exercise) =>
+        exercise.exerciseId === exerciseId
+          ? {
+              ...exercise,
+              sets: exercise.sets.map((set, index) =>
+                index === setIndex ? { ...set, [field]: value } : set,
+              ),
+            }
+          : exercise,
+      ),
+    );
+    setErrorMessage(null);
+  };
+
+  const addSet = (exerciseId: string) => {
+    setPlannedExercises((planned) =>
+      planned.map((exercise) => {
+        if (exercise.exerciseId !== exerciseId) return exercise;
+        const lastSet = exercise.sets[exercise.sets.length - 1];
+        return { ...exercise, sets: [...exercise.sets, { ...lastSet }] };
+      }),
+    );
+  };
+
+  const removeSet = (exerciseId: string, setIndex: number) => {
+    setPlannedExercises((planned) =>
+      planned.map((exercise) =>
+        exercise.exerciseId === exerciseId && exercise.sets.length > 1
+          ? { ...exercise, sets: exercise.sets.filter((_, index) => index !== setIndex) }
+          : exercise,
+      ),
+    );
+  };
+
+  const handleAddCustomExercise = useCallback(async () => {
+    if (!customExerciseName.trim() || isSavingCustomExercise || isLoadingCustomExercises) return;
+
+    setIsSavingCustomExercise(true);
+    setCustomExerciseError(null);
+    try {
+      const result = await addCustomExercise(
+        customExerciseName,
+        selectedMuscleGroup,
+        customExercises,
+      );
+      Keyboard.dismiss();
+      setCustomExercises(result.customExercises);
+      setPlannedExercises((selected) =>
+        selected.some((exercise) => exercise.exerciseId === result.exercise.id)
+          ? selected
+          : [
+              ...selected,
+              {
+                exerciseId: result.exercise.id,
+                sets: [
+                  { reps: '8', weightKg: '' },
+                  { reps: '8', weightKg: '' },
+                  { reps: '8', weightKg: '' },
+                ],
+              },
+            ],
+      );
+      setCustomExerciseName('');
+      setIsAddingCustomExercise(false);
+    } catch (error) {
+      setCustomExerciseError(
+        error instanceof Error ? error.message : 'Omaa liikettä ei voitu tallentaa.',
+      );
+    } finally {
+      setIsSavingCustomExercise(false);
+    }
+  }, [
+    customExerciseName,
+    customExercises,
+    isLoadingCustomExercises,
+    isSavingCustomExercise,
+    selectedMuscleGroup,
+  ]);
+
+  useEffect(() => {
+    if (!isAddingCustomExercise || !customExerciseName.trim() || isSavingCustomExercise) return;
+
+    const subscription = Keyboard.addListener('keyboardDidHide', () => {
+      void handleAddCustomExercise();
+    });
+
+    return () => subscription.remove();
+  }, [
+    customExerciseName,
+    handleAddCustomExercise,
+    isAddingCustomExercise,
+    isSavingCustomExercise,
+  ]);
+
+  const retryLoadingCustomExercises = async () => {
+    setIsLoadingCustomExercises(true);
+    setCustomExerciseError(null);
+    try {
+      setCustomExercises(await loadCustomExercises());
+    } catch (error) {
+      setCustomExerciseError(
+        error instanceof Error ? error.message : 'Omia liikkeitä ei voitu ladata.',
+      );
+    } finally {
+      setIsLoadingCustomExercises(false);
+    }
+  };
+
+  const handleRenameCustomExercise = async () => {
+    if (!editingCustomExerciseId || !editingCustomExerciseName.trim() || isSavingCustomEdit) return;
+
+    setIsSavingCustomEdit(true);
+    setCustomExerciseError(null);
+    try {
+      setCustomExercises(
+        await renameCustomExercise(
+          editingCustomExerciseId,
+          editingCustomExerciseName,
+          customExercises,
+        ),
+      );
+      setEditingCustomExerciseId(null);
+      setEditingCustomExerciseName('');
+    } catch (error) {
+      setCustomExerciseError(
+        error instanceof Error ? error.message : 'Liikkeen nimen tallennus epäonnistui.',
+      );
+    } finally {
+      setIsSavingCustomEdit(false);
+    }
+  };
+
+  const handleArchiveCustomExercise = async () => {
+    if (!editingCustomExerciseId || isSavingCustomEdit) return;
+
+    setIsSavingCustomEdit(true);
+    setCustomExerciseError(null);
+    try {
+      const archivedExerciseId = editingCustomExerciseId;
+      setCustomExercises(await archiveCustomExercise(archivedExerciseId, customExercises));
+      setPlannedExercises((planned) =>
+        planned.filter((exercise) => exercise.exerciseId !== archivedExerciseId),
+      );
+      setEditingCustomExerciseId(null);
+      setEditingCustomExerciseName('');
+    } catch (error) {
+      setCustomExerciseError(
+        error instanceof Error ? error.message : 'Liikettä ei voitu poistaa valinnoista.',
+      );
+    } finally {
+      setIsSavingCustomEdit(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!canSave) return;
+
+    setIsSaving(true);
+    setErrorMessage(null);
+    try {
+      await onSave({
+        id: createWorkoutTemplateId(),
+        name: name.trim() || defaultName,
+        exerciseIds: selectedExerciseIds,
+        exercisePlans: plannedExercises.map(
+          (exercise): PlannedExercise => ({
+            exerciseId: exercise.exerciseId,
+            sets: exercise.sets.map(
+              (set): PlannedSet => ({
+                reps: Number(set.reps),
+                weightKg:
+                  set.weightKg.trim() === '' ? null : Number(set.weightKg.replace(',', '.')),
+              }),
+            ),
+          }),
+        ),
+      });
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Treenipohjan tallennus epäonnistui.',
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <View style={styles.screen}>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="never"
+          showsVerticalScrollIndicator={false}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Takaisin etusivulle"
+            onPress={onCancel}
+            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
+            <Text style={styles.backArrow}>‹</Text>
+            <Text style={styles.backLabel}>Takaisin</Text>
+          </Pressable>
+
+          <View style={styles.heading}>
+            <Text style={styles.eyebrow}>UUSI POHJA</Text>
+            <Text style={styles.title}>Luo treenipohja</Text>
+            <Text style={styles.subtitle}>Valitse nimi ja liikkeet, joita haluat käyttää.</Text>
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Pohjan nimi</Text>
+            <TextInput
+              accessibilityLabel="Treenipohjan nimi"
+              autoCapitalize="sentences"
+              maxLength={40}
+              onChangeText={(value) => {
+                setName(value);
+                setErrorMessage(null);
+              }}
+              placeholder={defaultName}
+              placeholderTextColor={colors.muted}
+              returnKeyType="done"
+              style={styles.textInput}
+              value={name}
+            />
+            <Text style={styles.nameHint}>
+              Nimen voi jättää tyhjäksi; silloin pohjan nimeksi tulee {defaultName}.
+            </Text>
+          </View>
+
+          <View style={styles.exerciseSection}>
+            <View style={styles.exerciseHeading}>
+              <Text style={styles.fieldLabel}>Valitse liikkeet</Text>
+              <Text style={styles.selectionCount}>{selectedExerciseIds.length} valittu</Text>
+            </View>
+            <ScrollView
+              contentContainerStyle={styles.muscleGroupList}
+              horizontal
+              showsHorizontalScrollIndicator={false}>
+              {MUSCLE_GROUPS.map((group) => {
+                const isSelected = selectedMuscleGroup === group.id;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    key={group.id}
+                    onPress={() => {
+                      setSelectedMuscleGroup(group.id);
+                      setIsAddingCustomExercise(false);
+                      setCustomExerciseName('');
+                      setEditingCustomExerciseId(null);
+                      setEditingCustomExerciseName('');
+                      setCustomExerciseError(null);
+                    }}
+                    style={({ pressed }) => [
+                      styles.muscleGroupChip,
+                      isSelected && styles.muscleGroupChipSelected,
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.muscleGroupChipText,
+                        isSelected && styles.muscleGroupChipTextSelected,
+                      ]}>
+                      {group.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Text style={styles.activeMuscleGroup}>
+              {MUSCLE_GROUPS.find((group) => group.id === selectedMuscleGroup)?.name}
+            </Text>
+            {isLoadingCustomExercises && (
+              <Text style={styles.loadingExercises}>Ladataan omia liikkeitä…</Text>
+            )}
+            {customExerciseError && (
+              <View style={styles.exerciseErrorCard}>
+                <Text style={styles.exerciseErrorText}>{customExerciseError}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void retryLoadingCustomExercises()}
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <Text style={styles.retryText}>Yritä uudelleen</Text>
+                </Pressable>
+              </View>
+            )}
+            <View style={styles.exerciseList}>
+              {currentExercises.map((exercise) => {
+                const isSelected = selectedExerciseIds.includes(exercise.id);
+                const isCustomExercise = exercise.id.startsWith('custom-');
+                const isEditing = editingCustomExerciseId === exercise.id;
+                return (
+                  <View key={exercise.id} style={styles.exerciseOptionWrapper}>
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: isSelected }}
+                      delayLongPress={450}
+                      onLongPress={
+                        isCustomExercise
+                          ? () => {
+                              setEditingCustomExerciseId(exercise.id);
+                              setEditingCustomExerciseName(exercise.name);
+                              setIsAddingCustomExercise(false);
+                              setCustomExerciseName('');
+                              setCustomExerciseError(null);
+                            }
+                          : undefined
+                      }
+                      onPress={() => toggleExercise(exercise.id)}
+                      style={({ pressed }) => [
+                        styles.exerciseOption,
+                        isSelected && styles.exerciseOptionSelected,
+                        pressed && styles.pressed,
+                      ]}>
+                      <Text
+                        style={[styles.exerciseName, isSelected && styles.exerciseNameSelected]}>
+                        {exercise.name}
+                      </Text>
+                      <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
+                        {isSelected && <Text style={styles.checkmark}>✓</Text>}
+                      </View>
+                    </Pressable>
+                    {isEditing && (
+                      <View style={styles.editExerciseCard}>
+                        <TextInput
+                          accessibilityLabel="Muokkaa liikkeen nimeä"
+                          autoCapitalize="sentences"
+                          maxLength={60}
+                          onChangeText={(value) => {
+                            setEditingCustomExerciseName(value);
+                            setCustomExerciseError(null);
+                          }}
+                          placeholder="Liikkeen nimi"
+                          placeholderTextColor={colors.muted}
+                          returnKeyType="done"
+                          style={styles.textInput}
+                          value={editingCustomExerciseName}
+                        />
+                        <View style={styles.customExerciseActions}>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={
+                              !editingCustomExerciseName.trim() ||
+                              isSavingCustomEdit ||
+                              customExerciseError !== null
+                            }
+                            onPress={() => void handleRenameCustomExercise()}
+                            style={({ pressed }) => [
+                              styles.editExerciseButton,
+                              (!editingCustomExerciseName.trim() ||
+                                isSavingCustomEdit ||
+                                customExerciseError !== null) &&
+                                styles.addExerciseButtonDisabled,
+                              pressed && styles.pressed,
+                            ]}>
+                            <Text style={styles.addExerciseButtonText}>Tallenna nimi</Text>
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={isSavingCustomEdit}
+                            onPress={() => void handleArchiveCustomExercise()}
+                            style={({ pressed }) => [
+                              styles.archiveExerciseButton,
+                              pressed && styles.pressed,
+                            ]}>
+                            <Text style={styles.archiveExerciseText}>Poista listalta</Text>
+                          </Pressable>
+                        </View>
+                        <Text style={styles.archiveHint}>
+                          Poistaminen piilottaa liikkeen uusista valinnoista mutta säilyttää sen
+                          vanhoissa treenipohjissa.
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+            <Text style={styles.longPressHint}>
+              Paina omaa liikettä pitkään muokataksesi sitä tai poistaaksesi sen listalta.
+            </Text>
+            {isAddingCustomExercise ? (
+              <View style={styles.addExerciseForm}>
+                <TextInput
+                  accessibilityLabel="Oman liikkeen nimi"
+                  autoCapitalize="sentences"
+                  autoFocus
+                  maxLength={60}
+                  onChangeText={(value) => {
+                    setCustomExerciseName(value);
+                    setCustomExerciseError(null);
+                  }}
+                  onSubmitEditing={() => void handleAddCustomExercise()}
+                  placeholder="Kirjoita liikkeen nimi"
+                  placeholderTextColor={colors.muted}
+                  returnKeyType="done"
+                  style={styles.textInput}
+                  value={customExerciseName}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={
+                    !customExerciseName.trim() ||
+                    isSavingCustomExercise ||
+                    isLoadingCustomExercises ||
+                    customExerciseError !== null
+                  }
+                  onPress={() => void handleAddCustomExercise()}
+                  style={({ pressed }) => [
+                    styles.addExerciseButton,
+                    (!customExerciseName.trim() ||
+                      isSavingCustomExercise ||
+                      isLoadingCustomExercises ||
+                      customExerciseError !== null) &&
+                      styles.addExerciseButtonDisabled,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={styles.addExerciseButtonText}>
+                    {isSavingCustomExercise ? 'Tallennetaan…' : 'Lisää ja valitse liike'}
+                  </Text>
+                </Pressable>
+                <Text style={styles.customExerciseHint}>
+                  Kun suljet näppäimistön, liike tallentuu ja tulee valituksi.
+                </Text>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                disabled={isLoadingCustomExercises || customExerciseError !== null}
+                onPress={() => setIsAddingCustomExercise(true)}
+                style={({ pressed }) => [
+                  styles.otherExerciseButton,
+                  (isLoadingCustomExercises || customExerciseError !== null) &&
+                    styles.addExerciseButtonDisabled,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.otherExercisePlus}>+</Text>
+                <Text style={styles.otherExerciseText}>Muu liike tähän ryhmään</Text>
+              </Pressable>
+            )}
+          </View>
+
+          {plannedExercises.length > 0 && (
+            <View style={styles.plannedExercisesSection}>
+              <View style={styles.exerciseHeading}>
+                <Text style={styles.fieldLabel}>Sarjat ja painot</Text>
+                <Text style={styles.selectionCount}>{plannedExercises.length} liikettä</Text>
+              </View>
+              {plannedExercises.map((exercisePlan) => {
+                const exercise = [...EXERCISE_OPTIONS, ...customExercises].find(
+                  (option) => option.id === exercisePlan.exerciseId,
+                );
+                return (
+                  <View key={exercisePlan.exerciseId} style={styles.plannedExerciseCard}>
+                    <View style={styles.plannedExerciseHeading}>
+                      <Text style={styles.plannedExerciseName}>
+                        {exercise?.name ?? exercisePlan.exerciseId}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Poista ${exercise?.name ?? 'liike'} pohjasta`}
+                        onPress={() => toggleExercise(exercisePlan.exerciseId)}
+                        style={({ pressed }) => pressed && styles.pressed}>
+                        <Text style={styles.removeExerciseText}>Poista pohjasta</Text>
+                      </Pressable>
+                    </View>
+                    <Text style={styles.previousPerformance}>
+                      Aiempi suoritus: ei vielä kirjattuja treenejä
+                    </Text>
+                    <View style={styles.setColumnHeadings}>
+                      <Text style={styles.setNumberHeading}>Sarja</Text>
+                      <Text style={styles.setColumnHeading}>Kg</Text>
+                      <Text style={styles.setColumnHeading}>Toistot</Text>
+                      <View style={styles.removeSetSpacer} />
+                    </View>
+                    {exercisePlan.sets.map((set, index) => (
+                      <View key={`${exercisePlan.exerciseId}-${index}`} style={styles.setRow}>
+                        <Text style={styles.setNumber}>{index + 1}</Text>
+                        <TextInput
+                          accessibilityLabel={`${exercise?.name ?? 'Liike'}, sarja ${index + 1}, paino kilogrammoina`}
+                          keyboardType="decimal-pad"
+                          maxLength={7}
+                          onChangeText={(value) =>
+                            updateSet(exercisePlan.exerciseId, index, 'weightKg', value)
+                          }
+                          placeholder="—"
+                          placeholderTextColor={colors.muted}
+                          style={styles.setInput}
+                          value={set.weightKg}
+                        />
+                        <TextInput
+                          accessibilityLabel={`${exercise?.name ?? 'Liike'}, sarja ${index + 1}, toistot`}
+                          keyboardType="number-pad"
+                          maxLength={3}
+                          onChangeText={(value) =>
+                            updateSet(exercisePlan.exerciseId, index, 'reps', value)
+                          }
+                          style={styles.setInput}
+                          value={set.reps}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Poista sarja ${index + 1}`}
+                          disabled={exercisePlan.sets.length === 1}
+                          onPress={() => removeSet(exercisePlan.exerciseId, index)}
+                          style={({ pressed }) => [
+                            styles.removeSetButton,
+                            exercisePlan.sets.length === 1 && styles.removeSetButtonDisabled,
+                            pressed && styles.pressed,
+                          ]}>
+                          <Text style={styles.removeSetText}>−</Text>
+                        </Pressable>
+                      </View>
+                    ))}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => addSet(exercisePlan.exerciseId)}
+                      style={({ pressed }) => [styles.addSetButton, pressed && styles.pressed]}>
+                      <Text style={styles.addSetText}>+ Lisää sarja</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {errorMessage && (
+            <Text accessibilityRole="alert" style={styles.errorMessage}>
+              {errorMessage}
+            </Text>
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            disabled={!canSave}
+            onPress={() => void handleSave()}
+            style={({ pressed }) => [
+              styles.saveButton,
+              !canSave && styles.saveButtonDisabled,
+              pressed && canSave && styles.pressed,
+            ]}>
+            <Text style={styles.saveButtonText}>
+              {isSaving ? 'Tallennetaan…' : 'Tallenna treenipohja'}
+            </Text>
+          </Pressable>
+          {!arePlannedSetsValid && plannedExercises.length > 0 && (
+            <Text style={styles.errorMessage}>
+              Tarkista, että jokaisessa sarjassa on positiivinen toistomäärä ja kelvollinen paino.
+            </Text>
+          )}
+          <Text style={styles.helperText}>
+            Pohja tallennetaan tälle laitteelle. Nimi on valinnainen; oletusnimi on {defaultName}.
+          </Text>
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  screen: {
+    flex: 1,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 560,
+  },
+  content: {
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 30,
+    gap: 22,
+  },
+  backButton: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    minHeight: 40,
+    paddingRight: 10,
+  },
+  backArrow: {
+    color: colors.pink,
+    fontSize: 30,
+    lineHeight: 34,
+    fontWeight: '500',
+  },
+  backLabel: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  heading: {
+    gap: 6,
+  },
+  eyebrow: {
+    color: colors.pink,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.8,
+  },
+  title: {
+    color: colors.text,
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: '800',
+    letterSpacing: -0.7,
+  },
+  subtitle: {
+    color: colors.muted,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  fieldGroup: {
+    gap: 10,
+  },
+  fieldLabel: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  textInput: {
+    minHeight: 54,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    color: colors.text,
+    fontSize: 15,
+  },
+  nameHint: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  exerciseSection: {
+    gap: 12,
+  },
+  muscleGroupList: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingRight: 22,
+  },
+  muscleGroupChip: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  muscleGroupChipSelected: {
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
+  },
+  muscleGroupChipText: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  muscleGroupChipTextSelected: {
+    color: colors.pink,
+  },
+  activeMuscleGroup: {
+    marginTop: 1,
+    marginBottom: -4,
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  loadingExercises: {
+    color: colors.muted,
+    fontSize: 12,
+  },
+  exerciseErrorCard: {
+    gap: 5,
+    padding: 12,
+    borderRadius: 13,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  exerciseErrorText: {
+    color: '#FF8FAF',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  retryText: {
+    color: colors.pink,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  exerciseHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  selectionCount: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  exerciseList: {
+    gap: 8,
+  },
+  exerciseOptionWrapper: {
+    gap: 7,
+  },
+  exerciseOption: {
+    minHeight: 54,
+    paddingHorizontal: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  exerciseOptionSelected: {
+    borderColor: '#71304C',
+    backgroundColor: '#1D141B',
+  },
+  exerciseName: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  exerciseNameSelected: {
+    color: colors.text,
+  },
+  editExerciseCard: {
+    gap: 9,
+    padding: 12,
+    borderRadius: 15,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  customExerciseActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  editExerciseButton: {
+    flex: 1,
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: colors.pinkTint,
+    borderWidth: 1,
+    borderColor: '#71304C',
+  },
+  archiveExerciseButton: {
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  archiveExerciseText: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  archiveHint: {
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  longPressHint: {
+    marginTop: -4,
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  otherExerciseButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#71304C',
+    backgroundColor: '#171117',
+  },
+  otherExercisePlus: {
+    color: colors.pink,
+    fontSize: 20,
+    lineHeight: 23,
+    fontWeight: '600',
+  },
+  otherExerciseText: {
+    color: colors.pink,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  addExerciseForm: {
+    gap: 9,
+  },
+  addExerciseButton: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: colors.pinkTint,
+    borderWidth: 1,
+    borderColor: '#71304C',
+  },
+  addExerciseButtonDisabled: {
+    opacity: 0.45,
+  },
+  addExerciseButtonText: {
+    color: colors.pink,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  customExerciseHint: {
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  plannedExercisesSection: {
+    gap: 12,
+  },
+  plannedExerciseCard: {
+    gap: 10,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  plannedExerciseHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  plannedExerciseName: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  removeExerciseText: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  previousPerformance: {
+    color: colors.muted,
+    fontSize: 11,
+  },
+  setColumnHeadings: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 2,
+  },
+  setNumberHeading: {
+    width: 42,
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  setColumnHeading: {
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '700',
+    textAlign: 'center',
+    width: 66,
+  },
+  removeSetSpacer: {
+    width: 30,
+  },
+  setRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  setNumber: {
+    width: 42,
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  setInput: {
+    width: 66,
+    minHeight: 40,
+    paddingHorizontal: 4,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    color: colors.text,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  removeSetButton: {
+    width: 30,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeSetButtonDisabled: {
+    opacity: 0.3,
+  },
+  removeSetText: {
+    color: colors.muted,
+    fontSize: 22,
+    lineHeight: 26,
+  },
+  addSetButton: {
+    alignSelf: 'flex-start',
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  addSetText: {
+    color: colors.pink,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  checkboxSelected: {
+    borderColor: colors.pink,
+    backgroundColor: colors.pink,
+  },
+  checkmark: {
+    color: '#1A0B11',
+    fontSize: 15,
+    lineHeight: 18,
+    fontWeight: '900',
+  },
+  errorMessage: {
+    color: '#FF8FAF',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  saveButton: {
+    minHeight: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 17,
+    backgroundColor: colors.pink,
+  },
+  saveButtonDisabled: {
+    opacity: 0.45,
+  },
+  saveButtonText: {
+    color: '#1A0B11',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  helperText: {
+    marginTop: -14,
+    color: colors.muted,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  pressed: {
+    opacity: 0.75,
+  },
+});

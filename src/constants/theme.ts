@@ -7,6 +7,17 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 
+export const BrandColors = {
+  background: '#0B0B0F',
+  surface: '#17171D',
+  surfaceRaised: '#202027',
+  pink: '#FF3D8D',
+  pinkTint: '#321624',
+  text: '#F5F5F7',
+  muted: '#A1A1AA',
+  border: '#2B2B34',
+} as const;
+
 export const Colors = {
   light: {
     text: '#000000',
@@ -16,11 +27,11 @@ export const Colors = {
     textSecondary: '#60646C',
   },
   dark: {
-    text: '#F5F5F7',
-    background: '#0B0B0F',
-    backgroundElement: '#17171D',
-    backgroundSelected: '#321624',
-    textSecondary: '#A1A1AA',
+    text: BrandColors.text,
+    background: BrandColors.background,
+    backgroundElement: BrandColors.surface,
+    backgroundSelected: BrandColors.pinkTint,
+    textSecondary: BrandColors.muted,
   },
 } as const;
 

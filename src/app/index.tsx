@@ -1,20 +1,129 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-const colors = {
-  background: '#0B0B0F',
-  surface: '#17171D',
-  surfaceRaised: '#202027',
-  pink: '#FF3D8D',
-  pinkTint: '#321624',
-  text: '#F5F5F7',
-  muted: '#A1A1AA',
-  border: '#2B2B34',
-} as const;
+import { WorkoutTemplateForm } from '@/components/workout-template-form';
+import { BrandColors as colors } from '@/constants/theme';
+import {
+  loadCustomExercises,
+  EXERCISE_OPTIONS,
+  loadWorkoutTemplates,
+  saveWorkoutTemplates,
+  type ExerciseOption,
+  type WorkoutTemplate,
+} from '@/utils/workout-templates';
 
 const navigationItems = ['Koti', 'Treenit', 'Tulokset', 'Profiili'];
 
+function getNextDefaultTemplateName(templates: WorkoutTemplate[]) {
+  const existingNames = new Set(templates.map((template) => template.name.trim().toLowerCase()));
+  let number = 1;
+  while (existingNames.has(`treeni ${number}`)) number += 1;
+  return `Treeni ${number}`;
+}
+
 export default function HomeScreen() {
+  const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
+  const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
+  const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [customExerciseStorageError, setCustomExerciseStorageError] = useState<string | null>(
+    null,
+  );
+  const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    loadWorkoutTemplates()
+      .then((savedTemplates) => {
+        if (isMounted) setTemplates(savedTemplates);
+      })
+      .catch((error: unknown) => {
+        if (isMounted) {
+          setStorageError(
+            error instanceof Error ? error.message : 'Treenipohjia ei voitu ladata.',
+          );
+        }
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingTemplates(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    loadCustomExercises()
+      .then((savedExercises) => {
+        if (isMounted) setCustomExercises(savedExercises);
+      })
+      .catch((error: unknown) => {
+        if (isMounted) {
+          setCustomExerciseStorageError(
+            error instanceof Error ? error.message : 'Omia liikkeitä ei voitu ladata.',
+          );
+        }
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingCustomExercises(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const refreshTemplates = useCallback(async () => {
+    setIsLoadingTemplates(true);
+    setStorageError(null);
+    try {
+      setTemplates(await loadWorkoutTemplates());
+    } catch (error) {
+      setStorageError(
+        error instanceof Error ? error.message : 'Treenipohjia ei voitu ladata.',
+      );
+    } finally {
+      setIsLoadingTemplates(false);
+    }
+  }, []);
+
+  const refreshCustomExercises = useCallback(async () => {
+    setIsLoadingCustomExercises(true);
+    setCustomExerciseStorageError(null);
+    try {
+      setCustomExercises(await loadCustomExercises());
+    } catch (error) {
+      setCustomExerciseStorageError(
+        error instanceof Error ? error.message : 'Omia liikkeitä ei voitu ladata.',
+      );
+    } finally {
+      setIsLoadingCustomExercises(false);
+    }
+  }, []);
+
+  const handleSaveTemplate = async (template: WorkoutTemplate) => {
+    const updatedTemplates = [template, ...templates];
+    await saveWorkoutTemplates(updatedTemplates);
+    setTemplates(updatedTemplates);
+    setIsCreatingTemplate(false);
+  };
+
+  if (isCreatingTemplate) {
+    return (
+      <WorkoutTemplateForm
+        defaultName={getNextDefaultTemplateName(templates)}
+        onCancel={() => setIsCreatingTemplate(false)}
+        onSave={handleSaveTemplate}
+      />
+    );
+  }
+
+  const allExercises = [...EXERCISE_OPTIONS, ...customExercises];
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.screen}>
@@ -85,12 +194,86 @@ export default function HomeScreen() {
             <Text style={styles.workoutArrow}>›</Text>
           </View>
 
-          <View style={styles.secondaryButton}>
+          <View style={styles.sectionHeading}>
+            <Text style={styles.sectionTitle}>Treenipohjat</Text>
+            <Text style={styles.sampleLabel}>
+              {templates.length > 0 ? `${templates.length} KPL` : 'OMAT POHJAT'}
+            </Text>
+          </View>
+
+          {customExerciseStorageError && (
+            <View style={styles.emptyTemplatesCard}>
+              <Text style={styles.emptyTemplateDescription}>{customExerciseStorageError}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void refreshCustomExercises()}
+                style={({ pressed }) => pressed && styles.buttonPressed}>
+                <Text style={styles.retryText}>Yritä ladata omat liikkeet uudelleen</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {isLoadingTemplates || isLoadingCustomExercises ? (
+            <Text style={styles.loadingText}>Ladataan tallennettuja pohjia…</Text>
+          ) : storageError ? (
+            <View style={styles.emptyTemplatesCard}>
+              <Text style={styles.emptyTemplateDescription}>{storageError}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void refreshTemplates()}
+                style={({ pressed }) => pressed && styles.buttonPressed}>
+                <Text style={styles.retryText}>Yritä uudelleen</Text>
+              </Pressable>
+            </View>
+          ) : templates.length === 0 ? (
+            <View style={styles.emptyTemplatesCard}>
+              <Text style={styles.emptyTemplateTitle}>Ei vielä omia treenipohjia</Text>
+              <Text style={styles.emptyTemplateDescription}>
+                Luo pohja ja kokoa siihen sinulle sopivat liikkeet.
+              </Text>
+            </View>
+          ) : (
+            templates.map((template) => {
+              const exerciseSummary = template.exerciseIds
+                .map((id) => allExercises.find((exercise) => exercise.id === id)?.name ?? id)
+                .slice(0, 2)
+                .join(' · ');
+
+              return (
+                <View key={template.id} style={styles.workoutCard}>
+                  <View style={styles.workoutIcon}>
+                    <Text style={styles.workoutIconText}>
+                      {template.name.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.workoutDetails}>
+                    <Text style={styles.workoutTitle}>{template.name}</Text>
+                    <Text style={styles.workoutSubtitle}>
+                      {template.exerciseIds.length} liikettä · {exerciseSummary}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{
+              disabled: isLoadingTemplates || storageError !== null,
+            }}
+            disabled={isLoadingTemplates || storageError !== null}
+            onPress={() => setIsCreatingTemplate(true)}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              (isLoadingTemplates || storageError !== null) && styles.secondaryButtonDisabled,
+              pressed && styles.buttonPressed,
+            ]}>
             <View style={styles.plusIcon}>
               <Text style={styles.plusIconText}>+</Text>
             </View>
             <Text style={styles.secondaryButtonText}>Luo uusi treenipohja</Text>
-          </View>
+          </Pressable>
         </ScrollView>
 
         <View style={styles.bottomNavigation}>
@@ -327,6 +510,35 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.1,
   },
+  loadingText: {
+    paddingVertical: 8,
+    color: colors.muted,
+    fontSize: 13,
+  },
+  emptyTemplatesCard: {
+    gap: 7,
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  emptyTemplateTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  emptyTemplateDescription: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  retryText: {
+    marginTop: 4,
+    color: colors.pink,
+    fontSize: 13,
+    fontWeight: '700',
+  },
   workoutCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -397,6 +609,12 @@ const styles = StyleSheet.create({
     color: colors.pink,
     fontSize: 14,
     fontWeight: '700',
+  },
+  buttonPressed: {
+    opacity: 0.75,
+  },
+  secondaryButtonDisabled: {
+    opacity: 0.55,
   },
   bottomNavigation: {
     minHeight: 58,
