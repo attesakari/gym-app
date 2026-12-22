@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -123,6 +124,8 @@ export default function HomeScreen() {
   }
 
   const allExercises = [...EXERCISE_OPTIONS, ...customExercises];
+  const featuredTemplate = templates[0];
+  const canOpenFeaturedWorkout = !isLoadingTemplates && storageError === null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -152,19 +155,60 @@ export default function HomeScreen() {
             <View style={styles.featureGlow} />
             <View style={styles.featureTag}>
               <View style={styles.liveDot} />
-              <Text style={styles.featureTagText}>PÄIVÄN TREENI</Text>
+              <Text style={styles.featureTagText}>
+                {featuredTemplate ? 'VALMIS TREENIPOHJA' : 'ALOITA TÄSTÄ'}
+              </Text>
             </View>
-            <Text style={styles.featureTitle}>Rinta &amp; ojentajat</Text>
-            <Text style={styles.featureDescription}>Voimaa yläkroppaan</Text>
+            <Text style={styles.featureTitle}>
+              {featuredTemplate?.name ?? 'Luo ensimmäinen treenipohja'}
+            </Text>
+            <Text style={styles.featureDescription}>
+              {featuredTemplate
+                ? 'Avaa pohja ja kirjaa tämän päivän treeni'
+                : 'Kokoa liikkeet ja aloita oma treenisi'}
+            </Text>
             <View style={styles.featureMeta}>
-              <Text style={styles.featureMetaText}>6 liikettä</Text>
-              <View style={styles.metaSeparator} />
-              <Text style={styles.featureMetaText}>Noin 50 min</Text>
+              {featuredTemplate ? (
+                <>
+                  <Text style={styles.featureMetaText}>
+                    {featuredTemplate.exerciseIds.length} liikettä
+                  </Text>
+                  <View style={styles.metaSeparator} />
+                  <Text style={styles.featureMetaText}>Valmis aloitettavaksi</Text>
+                </>
+              ) : (
+                <Text style={styles.featureMetaText}>Treenipohja tallentuu laitteelle</Text>
+              )}
             </View>
-            <View style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>Aloita treeni</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                featuredTemplate
+                  ? `Aloita treeni pohjasta ${featuredTemplate.name}`
+                  : 'Luo ensimmäinen treenipohja'
+              }
+              accessibilityState={{ disabled: !canOpenFeaturedWorkout }}
+              disabled={!canOpenFeaturedWorkout}
+              onPress={() => {
+                if (featuredTemplate) {
+                  router.push({
+                    pathname: '/workout-session',
+                    params: { templateId: featuredTemplate.id },
+                  });
+                } else {
+                  setIsCreatingTemplate(true);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.primaryButton,
+                !canOpenFeaturedWorkout && styles.secondaryButtonDisabled,
+                pressed && styles.buttonPressed,
+              ]}>
+              <Text style={styles.primaryButtonText}>
+                {featuredTemplate ? 'Aloita treeni' : 'Luo treenipohja'}
+              </Text>
               <Text style={styles.primaryButtonArrow}>→</Text>
-            </View>
+            </Pressable>
           </View>
 
           <View style={styles.statsRow}>
@@ -240,7 +284,20 @@ export default function HomeScreen() {
                 .join(' · ');
 
               return (
-                <View key={template.id} style={styles.workoutCard}>
+                <Pressable
+                  key={template.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/workout-session',
+                      params: { templateId: template.id },
+                    })
+                  }
+                  style={({ pressed }) => [
+                    styles.workoutCard,
+                    pressed && styles.buttonPressed,
+                  ]}>
                   <View style={styles.workoutIcon}>
                     <Text style={styles.workoutIconText}>
                       {template.name.charAt(0).toUpperCase()}
@@ -252,7 +309,11 @@ export default function HomeScreen() {
                       {template.exerciseIds.length} liikettä · {exerciseSummary}
                     </Text>
                   </View>
-                </View>
+                  <View style={styles.startWorkoutAction}>
+                    <Text style={styles.startWorkoutText}>Aloita</Text>
+                    <Text style={styles.startWorkoutArrow}>›</Text>
+                  </View>
+                </Pressable>
               );
             })
           )}
@@ -579,6 +640,20 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 26,
     lineHeight: 28,
+  },
+  startWorkoutAction: {
+    alignItems: 'center',
+    gap: 1,
+  },
+  startWorkoutText: {
+    color: colors.pink,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  startWorkoutArrow: {
+    color: colors.pink,
+    fontSize: 21,
+    lineHeight: 21,
   },
   secondaryButton: {
     minHeight: 54,
