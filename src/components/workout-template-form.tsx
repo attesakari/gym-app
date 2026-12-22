@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, { useAnimatedRef } from 'react-native-reanimated';
@@ -26,6 +27,9 @@ import {
   type MuscleGroupId,
   type WorkoutTemplate,
 } from '@/utils/workout-templates';
+
+const FORM_CONTENT_HORIZONTAL_PADDING = 22;
+const FORM_MAX_WIDTH = 560;
 
 type SetDraft = {
   reps: string;
@@ -48,6 +52,7 @@ type WorkoutTemplateFormProps = {
 };
 
 export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTemplateFormProps) {
+  const { width: windowWidth } = useWindowDimensions();
   const [name, setName] = useState('');
   const [plannedExercises, setPlannedExercises] = useState<PlannedExerciseDraft[]>([]);
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
@@ -63,6 +68,10 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const plannedExercisesWidth = Math.max(
+    0,
+    Math.min(windowWidth, FORM_MAX_WIDTH) - FORM_CONTENT_HORIZONTAL_PADDING * 2,
+  );
   const currentExercises = [
     ...EXERCISE_OPTIONS.filter((exercise) => exercise.muscleGroup === selectedMuscleGroup),
     ...customExercises.filter(
@@ -587,7 +596,7 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
                 customHandle
                 flexDirection="column"
                 flexWrap="nowrap"
-                width="fill"
+                width={plannedExercisesWidth || 'fill'}
                 gap={12}
                 scrollableRef={scrollRef}
                 dragActivationDelay={180}
@@ -603,7 +612,10 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
                   return (
                     <View
                       key={exercisePlan.exerciseId}
-                      style={styles.plannedExerciseCard}>
+                      style={[
+                        styles.plannedExerciseCard,
+                        { width: plannedExercisesWidth || '100%' },
+                      ]}>
                         <View style={styles.plannedExerciseHeading}>
                           <Text style={styles.plannedExerciseName}>
                             {exercise?.name ?? exercisePlan.exerciseId}
@@ -748,10 +760,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignSelf: 'center',
     width: '100%',
-    maxWidth: 560,
+    maxWidth: FORM_MAX_WIDTH,
   },
   content: {
-    paddingHorizontal: 22,
+    paddingHorizontal: FORM_CONTENT_HORIZONTAL_PADDING,
     paddingTop: 12,
     paddingBottom: 30,
     gap: 22,
@@ -1003,7 +1015,7 @@ const styles = StyleSheet.create({
   },
   plannedExercisesSection: {
     gap: 12,
-    marginHorizontal: -8,
+    width: '100%',
   },
   dragHint: {
     marginTop: -6,
@@ -1012,7 +1024,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   plannedExerciseCard: {
-    width: '100%',
     gap: 10,
     padding: 14,
     borderRadius: 18,
