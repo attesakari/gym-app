@@ -1,6 +1,8 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +17,7 @@ import Sortable from 'react-native-sortables';
 
 import { BrandColors as colors } from '@/constants/theme';
 import {
+  addCustomExercise,
   EXERCISE_OPTIONS,
   loadCustomExercises,
   loadWorkoutTemplates,
@@ -44,6 +47,11 @@ type ExerciseDraft = {
   exerciseId: string;
   sets: SetDraft[];
 };
+
+type SessionDialog =
+  | { type: 'exit' }
+  | { type: 'remove-exercise'; exerciseId: string; exerciseName: string }
+  | { type: 'custom-exercise' };
 
 function createWorkoutSessionId() {
   return `session-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -110,10 +118,15 @@ export default function WorkoutSessionScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isShowingExercisePicker, setIsShowingExercisePicker] = useState(false);
-  const [isConfirmingExit, setIsConfirmingExit] = useState(false);
+  const [shouldPreventRemove, setShouldPreventRemove] = useState(true);
+  const [dialog, setDialog] = useState<SessionDialog | null>(null);
+  const [customExerciseName, setCustomExerciseName] = useState('');
+  const [customExerciseError, setCustomExerciseError] = useState<string | null>(null);
+  const [isSavingCustomExercise, setIsSavingCustomExercise] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [exerciseLoadError, setExerciseLoadError] = useState<string | null>(null);
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
+  const pendingNavigationRepeat = useRef<(() => void) | null>(null);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const contentWidth = Math.max(
     0,
@@ -137,6 +150,39 @@ export default function WorkoutSessionScreen() {
   );
   const canFinish =
     !isLoading && !isSaving && exercises.length > 0 && hasCompletedSets && areSetsValid;
+  const disableRemovalPrevention = usePreventRemove(
+    shouldPreventRemove,
+    ({ repeat }) => {
+      pendingNavigationRepeat.current = repeat;
+      Keyboard.dismiss();
+      setDialog({ type: 'exit' });
+    },
+  );
+
+  useEffect(() => {
+    const subscription = Keyboard.addListener('keyboardDidHide', () => Keyboard.dismiss());
+    return () => subscription.remove();
+  }, []);
+
+  const closeDialog = () => {
+    if (dialog?.type === 'exit') pendingNavigationRepeat.current = null;
+    setDialog(null);
+    Keyboard.dismiss();
+  };
+
+  const confirmExit = () => {
+    const repeatNavigation = pendingNavigationRepeat.current;
+    pendingNavigationRepeat.current = null;
+    setShouldPreventRemove(false);
+    setDialog(null);
+
+    if (repeatNavigation) {
+      repeatNavigation();
+    } else {
+      disableRemovalPrevention();
+      router.back();
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -201,6 +247,7 @@ export default function WorkoutSessionScreen() {
           setErrorMessage(
             error instanceof Error ? error.message : 'Treenin lataaminen epäonnistui.',
           );
+          setShouldPreventRemove(false);
         }
       } finally {
         if (isMounted) setIsLoading(false);
@@ -280,6 +327,31 @@ export default function WorkoutSessionScreen() {
     );
   };
 
+  const handleAddCustomExercise = async () => {
+    if (!customExerciseName.trim() || isSavingCustomExercise || exerciseLoadError) return;
+
+    setIsSavingCustomExercise(true);
+    setCustomExerciseError(null);
+    try {
+      const result = await addCustomExercise(
+        customExerciseName,
+        selectedMuscleGroup,
+        customExercises,
+      );
+      setCustomExercises(result.customExercises);
+      addExercise(result.exercise);
+      setCustomExerciseName('');
+      setDialog(null);
+      Keyboard.dismiss();
+    } catch (error) {
+      setCustomExerciseError(
+        error instanceof Error ? error.message : 'Omaa liikettä ei voitu lisätä.',
+      );
+    } finally {
+      setIsSavingCustomExercise(false);
+    }
+  };
+
   const finishWorkout = async () => {
     if (!canFinish || !template || !startedAt || !sessionId) return;
 
@@ -342,6 +414,8 @@ export default function WorkoutSessionScreen() {
           item.id === latestTemplate.id ? { ...item, exercisePlans: updatedPlans } : item,
         ),
       );
+      setShouldPreventRemove(false);
+      disableRemovalPrevention();
       router.back();
     } catch (error) {
       setErrorMessage(
@@ -395,7 +469,11 @@ export default function WorkoutSessionScreen() {
             <View style={styles.header}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setIsConfirmingExit(true)}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  pendingNavigationRepeat.current = null;
+                  setDialog({ type: 'exit' });
+                }}
                 style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
                 <Text style={styles.backButtonText}>←</Text>
               </Pressable>
@@ -403,35 +481,6 @@ export default function WorkoutSessionScreen() {
                 <Text style={styles.eyebrow}>TREENI KÄYNNISSÄ</Text>
                 <Text style={styles.title}>{template?.name}</Text>
               </View>
-            </View>
-
-            {isConfirmingExit && (
-              <View style={styles.confirmCard}>
-                <Text style={styles.cardTitle}>Keskeytetäänkö treeni?</Text>
-                <Text style={styles.mutedText}>Tätä treeniä ei tallenneta.</Text>
-                <View style={styles.confirmActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setIsConfirmingExit(false)}
-                    style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
-                    <Text style={styles.secondaryButtonText}>Jatka treeniä</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => router.back()}
-                    style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}>
-                    <Text style={styles.cancelButtonText}>Keskeytä</Text>
-                  </Pressable>
-                </View>
-              </View>
-            )}
-
-            <View style={styles.introCard}>
-              <Text style={styles.cardTitle}>Kirjaa sarjat treenin aikana</Text>
-              <Text style={styles.mutedText}>
-                Muutokset liikkeisiin koskevat vain tätä treeniä. Sarja- ja paino-oletukset
-                tallennetaan pohjaan, kun päätät treenin.
-              </Text>
             </View>
 
             {historyLoadError && (
@@ -473,26 +522,52 @@ export default function WorkoutSessionScreen() {
                               : getPreviousPerformance(sessions, exercisePlan.exerciseId)}
                           </Text>
                         </View>
-                        <Sortable.Handle style={styles.dragHandle}>
-                          <View
-                            accessible
+                        <View style={styles.exerciseHeaderActions}>
+                          <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={`Raahaa ${exerciseName(exercisePlan.exerciseId)} järjestääksesi`}
-                            accessibilityHint="Pidä painettuna ja vedä liike uuteen kohtaan"
-                            pointerEvents="none"
-                            style={styles.dragHandleContent}>
-                            <View style={styles.dragDotsColumn}>
-                              <View style={styles.dragDot} />
-                              <View style={styles.dragDot} />
-                              <View style={styles.dragDot} />
+                            accessibilityLabel={`Poista ${exerciseName(exercisePlan.exerciseId)} tästä treenistä`}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setDialog({
+                                type: 'remove-exercise',
+                                exerciseId: exercisePlan.exerciseId,
+                                exerciseName: exerciseName(exercisePlan.exerciseId),
+                              });
+                            }}
+                            style={({ pressed }) => [
+                              styles.removeExerciseIconButton,
+                              pressed && styles.pressed,
+                            ]}>
+                            <View style={styles.trashIcon}>
+                              <View style={styles.trashIconHandle} />
+                              <View style={styles.trashIconLid} />
+                              <View style={styles.trashIconBody}>
+                                <View style={styles.trashIconLine} />
+                                <View style={styles.trashIconLine} />
+                              </View>
                             </View>
-                            <View style={styles.dragDotsColumn}>
-                              <View style={styles.dragDot} />
-                              <View style={styles.dragDot} />
-                              <View style={styles.dragDot} />
+                          </Pressable>
+                          <Sortable.Handle style={styles.dragHandle}>
+                            <View
+                              accessible
+                              accessibilityRole="button"
+                              accessibilityLabel={`Raahaa ${exerciseName(exercisePlan.exerciseId)} järjestääksesi`}
+                              accessibilityHint="Pidä painettuna ja vedä liike uuteen kohtaan"
+                              pointerEvents="none"
+                              style={styles.dragHandleContent}>
+                              <View style={styles.dragDotsColumn}>
+                                <View style={styles.dragDot} />
+                                <View style={styles.dragDot} />
+                                <View style={styles.dragDot} />
+                              </View>
+                              <View style={styles.dragDotsColumn}>
+                                <View style={styles.dragDot} />
+                                <View style={styles.dragDot} />
+                                <View style={styles.dragDot} />
+                              </View>
                             </View>
-                          </View>
-                        </Sortable.Handle>
+                          </Sortable.Handle>
+                        </View>
                       </View>
 
                       <View style={styles.setColumnHeadings}>
@@ -569,17 +644,6 @@ export default function WorkoutSessionScreen() {
                           onPress={() => addSet(exercisePlan.exerciseId)}
                           style={({ pressed }) => [styles.addSetButton, pressed && styles.pressed]}>
                           <Text style={styles.addSetText}>+ Lisää sarja</Text>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Poista ${exerciseName(exercisePlan.exerciseId)} tästä treenistä`}
-                          onPress={() =>
-                            setExercises((current) =>
-                              current.filter((item) => item.exerciseId !== exercisePlan.exerciseId),
-                            )
-                          }
-                          style={({ pressed }) => [styles.removeExerciseButton, pressed && styles.pressed]}>
-                          <Text style={styles.removeExerciseText}>Poista tästä treenistä</Text>
                         </Pressable>
                       </View>
                     </View>
@@ -666,6 +730,22 @@ export default function WorkoutSessionScreen() {
                       );
                     })
                   )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: exerciseLoadError !== null }}
+                    disabled={exerciseLoadError !== null}
+                    onPress={() => {
+                      setCustomExerciseName('');
+                      setCustomExerciseError(null);
+                      setDialog({ type: 'custom-exercise' });
+                    }}
+                    style={({ pressed }) => [
+                      styles.createCustomExerciseButton,
+                      exerciseLoadError !== null && styles.disabledButton,
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text style={styles.addSetText}>+ Lisää oma liike tähän ryhmään</Text>
+                  </Pressable>
                 </View>
               </View>
             )}
@@ -702,6 +782,134 @@ export default function WorkoutSessionScreen() {
               </Text>
             </Pressable>
           </View>
+
+          <Modal
+            animationType="fade"
+            onRequestClose={() => {
+              if (!isSavingCustomExercise) closeDialog();
+            }}
+            statusBarTranslucent
+            transparent
+            visible={dialog !== null}>
+            <View style={styles.modalOverlay}>
+              <Pressable
+                accessibilityLabel="Sulje ikkuna"
+                accessibilityRole="button"
+                onPress={() => {
+                  if (!isSavingCustomExercise) closeDialog();
+                }}
+                style={StyleSheet.absoluteFill}
+              />
+              <View
+                accessibilityViewIsModal
+                style={styles.dialogCard}>
+                {dialog?.type === 'custom-exercise' ? (
+                  <>
+                    <Text style={styles.dialogTitle}>Lisää oma liike</Text>
+                    <Text style={styles.dialogDescription}>
+                      Liike lisätään tähän treeniin ja tallennetaan laitteen liikevalikoimaan.
+                    </Text>
+                    <TextInput
+                      accessibilityLabel="Oman liikkeen nimi"
+                      autoCapitalize="sentences"
+                      autoFocus
+                      maxLength={60}
+                      onChangeText={(value) => {
+                        setCustomExerciseName(value);
+                        setCustomExerciseError(null);
+                      }}
+                      onSubmitEditing={() => void handleAddCustomExercise()}
+                      placeholder="Liikkeen nimi"
+                      placeholderTextColor={colors.muted}
+                      returnKeyType="done"
+                      style={styles.dialogInput}
+                      value={customExerciseName}
+                    />
+                    {customExerciseError && (
+                      <Text accessibilityRole="alert" style={styles.errorText}>
+                        {customExerciseError}
+                      </Text>
+                    )}
+                    <View style={styles.dialogActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={isSavingCustomExercise}
+                        onPress={closeDialog}
+                        style={({ pressed }) => [
+                          styles.dialogSecondaryButton,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text style={styles.dialogSecondaryButtonText}>Peruuta</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{
+                          disabled: !customExerciseName.trim() || isSavingCustomExercise,
+                        }}
+                        disabled={!customExerciseName.trim() || isSavingCustomExercise}
+                        onPress={() => void handleAddCustomExercise()}
+                        style={({ pressed }) => [
+                          styles.dialogPrimaryButton,
+                          (!customExerciseName.trim() || isSavingCustomExercise) &&
+                            styles.dialogButtonDisabled,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text style={styles.dialogPrimaryButtonText}>
+                          {isSavingCustomExercise ? 'Tallennetaan…' : 'Lisää liike'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.dialogTitle}>
+                      {dialog?.type === 'exit'
+                        ? 'Keskeytetäänkö treeni?'
+                        : 'Poistetaanko liike tästä treenistä?'}
+                    </Text>
+                    <Text style={styles.dialogDescription}>
+                      {dialog?.type === 'exit'
+                        ? 'Tallentamattomat muutokset katoavat. Haluatko varmasti keskeyttää?'
+                        : `${dialog?.type === 'remove-exercise' ? dialog.exerciseName : 'Liike'} poistetaan vain tästä treenistä. Treenipohja säilyy ennallaan.`}
+                    </Text>
+                    <View style={styles.dialogActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={closeDialog}
+                        style={({ pressed }) => [
+                          styles.dialogSecondaryButton,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text style={styles.dialogSecondaryButtonText}>
+                          {dialog?.type === 'exit' ? 'Jatka treeniä' : 'Peruuta'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          if (dialog?.type === 'exit') {
+                            confirmExit();
+                          } else if (dialog?.type === 'remove-exercise') {
+                            setExercises((current) =>
+                              current.filter((item) => item.exerciseId !== dialog.exerciseId),
+                            );
+                            setDialog(null);
+                          }
+                        }}
+                        style={({ pressed }) => [
+                          styles.dialogDestructiveButton,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text style={styles.dialogDestructiveButtonText}>
+                          {dialog?.type === 'exit' ? 'Keskeytä treeni' : 'Poista liike'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </>
+                )}
+              </View>
+            </View>
+          </Modal>
         </View>
       </Sortable.PortalProvider>
     </SafeAreaView>
@@ -767,32 +975,6 @@ const styles = StyleSheet.create({
     fontSize: 23,
     fontWeight: '800',
   },
-  introCard: {
-    gap: 7,
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  confirmCard: {
-    gap: 10,
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  confirmActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '700',
-  },
   mutedText: {
     color: colors.muted,
     fontSize: 12,
@@ -839,6 +1021,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  exerciseHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
   exerciseTitleGroup: {
     flex: 1,
     gap: 4,
@@ -852,6 +1039,58 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 10,
     lineHeight: 15,
+  },
+  removeExerciseIconButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#55303C',
+    backgroundColor: '#28161E',
+  },
+  trashIcon: {
+    width: 18,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    position: 'relative',
+  },
+  trashIconHandle: {
+    position: 'absolute',
+    top: 0,
+    width: 7,
+    height: 3,
+    borderWidth: 1.5,
+    borderBottomWidth: 0,
+    borderColor: '#FF8EA8',
+    borderTopLeftRadius: 2,
+    borderTopRightRadius: 2,
+  },
+  trashIconLid: {
+    width: 16,
+    height: 2,
+    marginBottom: 2,
+    borderRadius: 2,
+    backgroundColor: '#FF8EA8',
+  },
+  trashIconBody: {
+    width: 12,
+    height: 13,
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    paddingTop: 2,
+    borderWidth: 1.5,
+    borderTopWidth: 0,
+    borderColor: '#FF8EA8',
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
+  },
+  trashIconLine: {
+    width: 1,
+    height: 6,
+    backgroundColor: '#FF8EA8',
   },
   dragHandle: {
     minWidth: 38,
@@ -962,7 +1201,7 @@ const styles = StyleSheet.create({
   exerciseFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     flexWrap: 'wrap',
     gap: 10,
     marginTop: 2,
@@ -977,15 +1216,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  removeExerciseButton: {
-    minHeight: 35,
+  createCustomExerciseButton: {
+    minHeight: 40,
     justifyContent: 'center',
-    paddingHorizontal: 9,
-  },
-  removeExerciseText: {
-    color: '#FF8EA8',
-    fontSize: 11,
-    fontWeight: '600',
+    paddingHorizontal: 10,
   },
   secondaryButton: {
     minHeight: 48,
@@ -999,20 +1233,6 @@ const styles = StyleSheet.create({
   },
   secondaryButtonText: {
     color: colors.pink,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  cancelButton: {
-    minHeight: 48,
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    borderRadius: 15,
-    backgroundColor: colors.pinkTint,
-  },
-  cancelButtonText: {
-    color: '#FF8EA8',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1107,6 +1327,98 @@ const styles = StyleSheet.create({
     color: '#1A0B11',
     fontSize: 14,
     fontWeight: '800',
+  },
+  modalOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.68)',
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 420,
+    gap: 13,
+    padding: 22,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  dialogTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  dialogDescription: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  dialogInput: {
+    minHeight: 48,
+    paddingHorizontal: 13,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 13,
+    backgroundColor: colors.background,
+    color: colors.text,
+    fontSize: 14,
+  },
+  dialogActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  dialogSecondaryButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  dialogSecondaryButtonText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  dialogPrimaryButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: colors.pink,
+  },
+  dialogPrimaryButtonText: {
+    color: '#1A0B11',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  dialogDestructiveButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: '#5B1D32',
+  },
+  dialogDestructiveButtonText: {
+    color: '#FFD4E0',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  dialogButtonDisabled: {
+    opacity: 0.45,
   },
   pressed: {
     opacity: 0.75,
