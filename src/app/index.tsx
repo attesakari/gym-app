@@ -33,6 +33,7 @@ export default function HomeScreen() {
     null,
   );
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -107,25 +108,35 @@ export default function HomeScreen() {
   }, []);
 
   const handleSaveTemplate = async (template: WorkoutTemplate) => {
-    const updatedTemplates = [template, ...templates];
+    const alreadyExists = templates.some((existingTemplate) => existingTemplate.id === template.id);
+    const updatedTemplates = alreadyExists
+      ? templates.map((existingTemplate) =>
+          existingTemplate.id === template.id ? template : existingTemplate,
+        )
+      : [template, ...templates];
     await saveWorkoutTemplates(updatedTemplates);
     setTemplates(updatedTemplates);
     setIsCreatingTemplate(false);
+    setEditingTemplate(null);
   };
 
-  if (isCreatingTemplate) {
+  const cancelTemplateForm = () => {
+    setIsCreatingTemplate(false);
+    setEditingTemplate(null);
+  };
+
+  if (isCreatingTemplate || editingTemplate) {
     return (
       <WorkoutTemplateForm
         defaultName={getNextDefaultTemplateName(templates)}
-        onCancel={() => setIsCreatingTemplate(false)}
+        initialTemplate={editingTemplate ?? undefined}
+        onCancel={cancelTemplateForm}
         onSave={handleSaveTemplate}
       />
     );
   }
 
   const allExercises = [...EXERCISE_OPTIONS, ...customExercises];
-  const featuredTemplate = templates[0];
-  const canOpenFeaturedWorkout = !isLoadingTemplates && storageError === null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -147,99 +158,8 @@ export default function HomeScreen() {
 
           <View style={styles.greeting}>
             <Text style={styles.eyebrow}>TREENIPÄIVÄ</Text>
-            <Text style={styles.greetingTitle}>Hyvää treenipäivää</Text>
-            <Text style={styles.greetingSubtitle}>Valmiina tekemään tänään?</Text>
-          </View>
-
-          <View style={styles.featureCard}>
-            <View style={styles.featureGlow} />
-            <View style={styles.featureTag}>
-              <View style={styles.liveDot} />
-              <Text style={styles.featureTagText}>
-                {featuredTemplate ? 'VALMIS TREENIPOHJA' : 'ALOITA TÄSTÄ'}
-              </Text>
-            </View>
-            <Text style={styles.featureTitle}>
-              {featuredTemplate?.name ?? 'Luo ensimmäinen treenipohja'}
-            </Text>
-            <Text style={styles.featureDescription}>
-              {featuredTemplate
-                ? 'Avaa pohja ja kirjaa tämän päivän treeni'
-                : 'Kokoa liikkeet ja aloita oma treenisi'}
-            </Text>
-            <View style={styles.featureMeta}>
-              {featuredTemplate ? (
-                <>
-                  <Text style={styles.featureMetaText}>
-                    {featuredTemplate.exerciseIds.length} liikettä
-                  </Text>
-                  <View style={styles.metaSeparator} />
-                  <Text style={styles.featureMetaText}>Valmis aloitettavaksi</Text>
-                </>
-              ) : (
-                <Text style={styles.featureMetaText}>Treenipohja tallentuu laitteelle</Text>
-              )}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                featuredTemplate
-                  ? `Aloita treeni pohjasta ${featuredTemplate.name}`
-                  : 'Luo ensimmäinen treenipohja'
-              }
-              accessibilityState={{ disabled: !canOpenFeaturedWorkout }}
-              disabled={!canOpenFeaturedWorkout}
-              onPress={() => {
-                if (featuredTemplate) {
-                  router.push({
-                    pathname: '/workout-session',
-                    params: { templateId: featuredTemplate.id },
-                  });
-                } else {
-                  setIsCreatingTemplate(true);
-                }
-              }}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                !canOpenFeaturedWorkout && styles.secondaryButtonDisabled,
-                pressed && styles.buttonPressed,
-              ]}>
-              <Text style={styles.primaryButtonText}>
-                {featuredTemplate ? 'Aloita treeni' : 'Luo treenipohja'}
-              </Text>
-              <View style={styles.primaryButtonArrow}>
-                <View style={styles.primaryButtonArrowShaft} />
-                <View style={styles.primaryButtonArrowHeadTop} />
-                <View style={styles.primaryButtonArrowHeadBottom} />
-              </View>
-            </Pressable>
-          </View>
-
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>03</Text>
-              <Text style={styles.statLabel}>TREENIÄ TÄLLÄ VIIKOLLA</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>2 h 40 min</Text>
-              <Text style={styles.statLabel}>AIKAA SALILLA</Text>
-            </View>
-          </View>
-
-          <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle}>Viimeisin treeni</Text>
-            <Text style={styles.sampleLabel}>ESIMERKKI</Text>
-          </View>
-
-          <View style={styles.workoutCard}>
-            <View style={styles.workoutIcon}>
-              <Text style={styles.workoutIconText}>R</Text>
-            </View>
-            <View style={styles.workoutDetails}>
-              <Text style={styles.workoutTitle}>Rinta &amp; ojentajat</Text>
-              <Text style={styles.workoutSubtitle}>Eilen · 5 liikettä · 18 sarjaa</Text>
-            </View>
-            <Text style={styles.workoutArrow}>›</Text>
+            <Text style={styles.greetingTitle}>Let&apos;s go luteet</Text>
+            <Text style={styles.greetingSubtitle}>Paras treeni on tehty treeni</Text>
           </View>
 
           <View style={styles.sectionHeading}>
@@ -286,38 +206,56 @@ export default function HomeScreen() {
                 .map((id) => allExercises.find((exercise) => exercise.id === id)?.name ?? id)
                 .slice(0, 2)
                 .join(' · ');
+              const startWorkout = () =>
+                router.push({
+                  pathname: '/workout-session',
+                  params: { templateId: template.id },
+                });
 
               return (
-                <Pressable
-                  key={template.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/workout-session',
-                      params: { templateId: template.id },
-                    })
-                  }
-                  style={({ pressed }) => [
-                    styles.workoutCard,
-                    pressed && styles.buttonPressed,
-                  ]}>
-                  <View style={styles.workoutIcon}>
-                    <Text style={styles.workoutIconText}>
-                      {template.name.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.workoutDetails}>
-                    <Text style={styles.workoutTitle}>{template.name}</Text>
-                    <Text style={styles.workoutSubtitle}>
-                      {template.exerciseIds.length} liikettä · {exerciseSummary}
-                    </Text>
-                  </View>
-                  <View style={styles.startWorkoutAction}>
-                    <Text style={styles.startWorkoutText}>Aloita</Text>
-                    <Text style={styles.startWorkoutArrow}>›</Text>
-                  </View>
-                </Pressable>
+                <View key={template.id} style={styles.workoutCard}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
+                    onPress={startWorkout}
+                    style={({ pressed }) => [
+                      styles.templateStartArea,
+                      pressed && styles.buttonPressed,
+                    ]}>
+                    <View style={styles.workoutIcon}>
+                      <Text style={styles.workoutIconText}>
+                        {template.name.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={styles.workoutDetails}>
+                      <Text style={styles.workoutTitle}>{template.name}</Text>
+                      <Text style={styles.workoutSubtitle}>
+                        {template.exerciseIds.length} liikettä · {exerciseSummary}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Muokkaa treenipohjaa ${template.name}`}
+                    onPress={() => setEditingTemplate(template)}
+                    style={({ pressed }) => [
+                      styles.editTemplateButton,
+                      pressed && styles.buttonPressed,
+                    ]}>
+                    <Text style={styles.editTemplateIcon}>✎</Text>
+                  </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
+                      onPress={startWorkout}
+                      style={({ pressed }) => [
+                        styles.startWorkoutAction,
+                        pressed && styles.buttonPressed,
+                      ]}>
+                      <Text style={styles.startWorkoutText}>Aloita</Text>
+                      <Text style={styles.startWorkoutArrow}>›</Text>
+                    </Pressable>
+                </View>
               );
             })
           )}
@@ -339,6 +277,22 @@ export default function HomeScreen() {
             </View>
             <Text style={styles.secondaryButtonText}>Luo uusi treenipohja</Text>
           </Pressable>
+
+          <View style={styles.sectionHeading}>
+            <Text style={styles.sectionTitle}>Viimeisin treeni</Text>
+            <Text style={styles.sampleLabel}>ESIMERKKI</Text>
+          </View>
+
+          <View style={styles.workoutCard}>
+            <View style={styles.workoutIcon}>
+              <Text style={styles.workoutIconText}>R</Text>
+            </View>
+            <View style={styles.workoutDetails}>
+              <Text style={styles.workoutTitle}>Rinta &amp; ojentajat</Text>
+              <Text style={styles.workoutSubtitle}>Eilen · 5 liikettä · 18 sarjaa</Text>
+            </View>
+            <Text style={styles.workoutArrow}>›</Text>
+          </View>
         </ScrollView>
 
         <View style={styles.bottomNavigation}>
@@ -440,154 +394,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 21,
   },
-  featureCard: {
-    overflow: 'hidden',
-    borderRadius: 26,
-    padding: 22,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
-  },
-  featureGlow: {
-    position: 'absolute',
-    top: -75,
-    right: -55,
-    width: 190,
-    height: 190,
-    borderRadius: 95,
-    backgroundColor: colors.pinkTint,
-  },
-  featureTag: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: colors.pinkTint,
-  },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.pink,
-  },
-  featureTagText: {
-    color: colors.pink,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.1,
-  },
-  featureTitle: {
-    marginTop: 7,
-    color: colors.text,
-    fontSize: 25,
-    lineHeight: 31,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  featureDescription: {
-    color: colors.muted,
-    fontSize: 14,
-  },
-  featureMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 3,
-  },
-  featureMetaText: {
-    color: colors.text,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  metaSeparator: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: colors.muted,
-  },
-  primaryButton: {
-    marginTop: 10,
-    minHeight: 52,
-    borderRadius: 16,
-    paddingHorizontal: 17,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.pink,
-  },
-  primaryButtonText: {
-    color: '#1A0B11',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  primaryButtonArrow: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  primaryButtonArrowShaft: {
-    position: 'absolute',
-    left: 3,
-    top: 11,
-    width: 15,
-    height: 2,
-    borderRadius: 2,
-    backgroundColor: '#1A0B11',
-  },
-  primaryButtonArrowHeadTop: {
-    position: 'absolute',
-    top: 7,
-    right: 3,
-    width: 8,
-    height: 2,
-    borderRadius: 2,
-    backgroundColor: '#1A0B11',
-    transform: [{ rotate: '45deg' }],
-  },
-  primaryButtonArrowHeadBottom: {
-    position: 'absolute',
-    right: 3,
-    bottom: 7,
-    width: 8,
-    height: 2,
-    borderRadius: 2,
-    backgroundColor: '#1A0B11',
-    transform: [{ rotate: '-45deg' }],
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  statCard: {
-    flex: 1,
-    minHeight: 100,
-    justifyContent: 'center',
-    gap: 8,
-    padding: 16,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  statValue: {
-    color: colors.text,
-    fontSize: 23,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  statLabel: {
-    color: colors.muted,
-    fontSize: 9,
-    lineHeight: 13,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-  },
   sectionHeading: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -644,6 +450,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  templateStartArea: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+  },
   workoutIcon: {
     width: 44,
     height: 44,
@@ -679,9 +492,12 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
   },
   startWorkoutAction: {
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
+    paddingHorizontal: 4,
   },
   startWorkoutText: {
     color: colors.pink,
@@ -692,6 +508,24 @@ const styles = StyleSheet.create({
     color: colors.pink,
     fontSize: 21,
     lineHeight: 22,
+    includeFontPadding: false,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+  },
+  editTemplateButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  editTemplateIcon: {
+    color: colors.pink,
+    fontSize: 20,
+    lineHeight: 24,
     includeFontPadding: false,
     textAlign: 'center',
     textAlignVertical: 'center',

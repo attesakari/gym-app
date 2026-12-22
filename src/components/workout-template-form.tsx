@@ -45,16 +45,45 @@ function createWorkoutTemplateId() {
   return `template-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function getInitialPlannedExercises(template?: WorkoutTemplate): PlannedExerciseDraft[] {
+  if (!template) return [];
+
+  return template.exerciseIds.map((exerciseId) => {
+    const plan = template.exercisePlans?.find((item) => item.exerciseId === exerciseId);
+    const sets = plan?.sets ?? [
+      { reps: 8, weightKg: null },
+      { reps: 8, weightKg: null },
+      { reps: 8, weightKg: null },
+    ];
+
+    return {
+      exerciseId,
+      sets: sets.map((set) => ({
+        reps: String(set.reps),
+        weightKg: set.weightKg === null ? '' : String(set.weightKg),
+      })),
+    };
+  });
+}
+
 type WorkoutTemplateFormProps = {
   defaultName: string;
+  initialTemplate?: WorkoutTemplate;
   onCancel: () => void;
   onSave: (template: WorkoutTemplate) => Promise<void>;
 };
 
-export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTemplateFormProps) {
+export function WorkoutTemplateForm({
+  defaultName,
+  initialTemplate,
+  onCancel,
+  onSave,
+}: WorkoutTemplateFormProps) {
   const { width: windowWidth } = useWindowDimensions();
-  const [name, setName] = useState('');
-  const [plannedExercises, setPlannedExercises] = useState<PlannedExerciseDraft[]>([]);
+  const [name, setName] = useState(initialTemplate?.name ?? '');
+  const [plannedExercises, setPlannedExercises] = useState<PlannedExerciseDraft[]>(() =>
+    getInitialPlannedExercises(initialTemplate),
+  );
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
   const [selectedMuscleGroup, setSelectedMuscleGroup] = useState<MuscleGroupId>('chest');
   const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
@@ -306,8 +335,8 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
     setErrorMessage(null);
     try {
       await onSave({
-        id: createWorkoutTemplateId(),
-        name: name.trim() || defaultName,
+        id: initialTemplate?.id ?? createWorkoutTemplateId(),
+        name: name.trim() || initialTemplate?.name || defaultName,
         exerciseIds: selectedExerciseIds,
         exercisePlans: plannedExercises.map(
           (exercise): PlannedExercise => ({
@@ -350,8 +379,12 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
           </Pressable>
 
           <View style={styles.heading}>
-            <Text style={styles.eyebrow}>UUSI POHJA</Text>
-            <Text style={styles.title}>Luo treenipohja</Text>
+            <Text style={styles.eyebrow}>
+              {initialTemplate ? 'MUOKKAA POHJAA' : 'UUSI POHJA'}
+            </Text>
+            <Text style={styles.title}>
+              {initialTemplate ? 'Muokkaa treenipohjaa' : 'Luo treenipohja'}
+            </Text>
           </View>
 
           <View style={styles.fieldGroup}>
@@ -733,7 +766,11 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
               pressed && canSave && styles.pressed,
             ]}>
             <Text style={styles.saveButtonText}>
-              {isSaving ? 'Tallennetaan…' : 'Tallenna treenipohja'}
+              {isSaving
+                ? 'Tallennetaan…'
+                : initialTemplate
+                  ? 'Tallenna muutokset'
+                  : 'Tallenna treenipohja'}
             </Text>
           </Pressable>
           {!arePlannedSetsValid && plannedExercises.length > 0 && (
@@ -742,7 +779,9 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
             </Text>
           )}
           <Text style={styles.helperText}>
-            Pohja tallennetaan tälle laitteelle.
+            {initialTemplate
+              ? 'Muutokset vaikuttavat pohjan seuraaviin treeneihin.'
+              : 'Pohja tallennetaan tälle laitteelle.'}
           </Text>
           </Animated.ScrollView>
         </View>
