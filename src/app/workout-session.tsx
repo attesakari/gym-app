@@ -372,6 +372,7 @@ export default function WorkoutSessionScreen() {
     try {
       const workoutExercises = exercises.map((exercise) => ({
         exerciseId: exercise.exerciseId,
+        exerciseName: exerciseName(exercise.exerciseId),
         notes: exercise.notes.trim() ? exercise.notes : undefined,
         sets: exercise.sets.map((set) => {
           const plannedSet = parseDraftSet(set);

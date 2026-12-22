@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BottomNavigation } from '@/components/bottom-navigation';
 import { WorkoutTemplateForm } from '@/components/workout-template-form';
 import { BrandColors as colors } from '@/constants/theme';
 import {
@@ -13,8 +14,7 @@ import {
   type ExerciseOption,
   type WorkoutTemplate,
 } from '@/utils/workout-templates';
-
-const navigationItems = ['Koti', 'Treenit', 'Tulokset', 'Profiili'];
+import { loadWorkoutSessions, type WorkoutSessionRecord } from '@/utils/workout-sessions';
 
 function getNextDefaultTemplateName(templates: WorkoutTemplate[]) {
   const existingNames = new Set(templates.map((template) => template.name.trim().toLowerCase()));
@@ -23,17 +23,54 @@ function getNextDefaultTemplateName(templates: WorkoutTemplate[]) {
   return `Treeni ${number}`;
 }
 
+function formatWorkoutDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Päivämäärä ei saatavilla';
+  return date.toLocaleDateString('fi-FI', { day: 'numeric', month: 'long' });
+}
+
+function getCompletedSetCount(session: WorkoutSessionRecord) {
+  return session.exercises.reduce(
+    (count, exercise) => count + exercise.sets.filter((set) => set.completed).length,
+    0,
+  );
+}
+
 export default function HomeScreen() {
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
+  const [latestSession, setLatestSession] = useState<WorkoutSessionRecord | null>(null);
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
   const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
+  const [isLoadingLatestSession, setIsLoadingLatestSession] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
   const [customExerciseStorageError, setCustomExerciseStorageError] = useState<string | null>(
     null,
   );
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
+
+  const refreshLatestSession = useCallback(async () => {
+    setIsLoadingLatestSession(true);
+    setSessionLoadError(null);
+    try {
+      const savedSessions = await loadWorkoutSessions();
+      setLatestSession(savedSessions[0] ?? null);
+    } catch (error) {
+      setSessionLoadError(
+        error instanceof Error ? error.message : 'Viimeisintä treeniä ei voitu ladata.',
+      );
+    } finally {
+      setIsLoadingLatestSession(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshLatestSession();
+    }, [refreshLatestSession]),
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -280,31 +317,62 @@ export default function HomeScreen() {
 
           <View style={styles.sectionHeading}>
             <Text style={styles.sectionTitle}>Viimeisin treeni</Text>
-            <Text style={styles.sampleLabel}>ESIMERKKI</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.replace('/workouts')}
+              style={({ pressed }) => pressed && styles.buttonPressed}>
+              <Text style={styles.retryText}>Kaikki treenit</Text>
+            </Pressable>
           </View>
 
-          <View style={styles.workoutCard}>
-            <View style={styles.workoutIcon}>
-              <Text style={styles.workoutIconText}>R</Text>
+          {isLoadingLatestSession ? (
+            <Text style={styles.loadingText}>Ladataan viimeisintä treeniä…</Text>
+          ) : sessionLoadError ? (
+            <View style={styles.emptyTemplatesCard}>
+              <Text style={styles.emptyTemplateDescription}>{sessionLoadError}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void refreshLatestSession()}
+                style={({ pressed }) => pressed && styles.buttonPressed}>
+                <Text style={styles.retryText}>Yritä uudelleen</Text>
+              </Pressable>
             </View>
-            <View style={styles.workoutDetails}>
-              <Text style={styles.workoutTitle}>Rinta &amp; ojentajat</Text>
-              <Text style={styles.workoutSubtitle}>Eilen · 5 liikettä · 18 sarjaa</Text>
-            </View>
-            <Text style={styles.workoutArrow}>›</Text>
-          </View>
-        </ScrollView>
-
-        <View style={styles.bottomNavigation}>
-          {navigationItems.map((item, index) => (
-            <View key={item} style={styles.navigationItem}>
-              <View style={[styles.navigationIndicator, index === 0 && styles.navigationIndicatorActive]} />
-              <Text style={[styles.navigationLabel, index === 0 && styles.navigationLabelActive]}>
-                {item}
+          ) : latestSession ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Avaa viimeisin treeni ${latestSession.templateName}`}
+              onPress={() =>
+                router.push({
+                  pathname: '/workout-details',
+                  params: { sessionId: latestSession.id },
+                })
+              }
+              style={({ pressed }) => [styles.workoutCard, pressed && styles.buttonPressed]}>
+              <View style={styles.workoutIcon}>
+                <Text style={styles.workoutIconText}>
+                  {latestSession.templateName.charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.workoutDetails}>
+                <Text style={styles.workoutTitle}>{latestSession.templateName}</Text>
+                <Text style={styles.workoutSubtitle}>
+                  {formatWorkoutDate(latestSession.completedAt)} · {latestSession.exercises.length}{' '}
+                  liikettä · {getCompletedSetCount(latestSession)} tehtyä sarjaa
+                </Text>
+              </View>
+              <Text style={styles.workoutArrow}>›</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.emptyTemplatesCard}>
+              <Text style={styles.emptyTemplateTitle}>Ei vielä tehtyjä treenejä</Text>
+              <Text style={styles.emptyTemplateDescription}>
+                Kun tallennat treenin, näet sen tiedot täällä.
               </Text>
             </View>
-          ))}
-        </View>
+          )}
+        </ScrollView>
+
+        <BottomNavigation activeTab="home" />
       </View>
     </SafeAreaView>
   );
@@ -565,39 +633,5 @@ const styles = StyleSheet.create({
   },
   secondaryButtonDisabled: {
     opacity: 0.55,
-  },
-  bottomNavigation: {
-    minHeight: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  navigationItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    minWidth: 58,
-  },
-  navigationIndicator: {
-    width: 5,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: 'transparent',
-  },
-  navigationIndicatorActive: {
-    backgroundColor: colors.pink,
-  },
-  navigationLabel: {
-    color: colors.muted,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  navigationLabelActive: {
-    color: colors.pink,
-    fontWeight: '700',
   },
 });

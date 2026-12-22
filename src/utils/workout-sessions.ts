@@ -8,6 +8,7 @@ export type WorkoutSessionSet = {
 
 export type WorkoutSessionExercise = {
   exerciseId: string;
+  exerciseName?: string;
   sets: WorkoutSessionSet[];
   notes?: string;
 };
@@ -40,6 +41,8 @@ function isWorkoutSessionRecord(value: unknown): value is WorkoutSessionRecord {
       const sessionExercise = exercise as Record<string, unknown>;
       return (
         typeof sessionExercise.exerciseId === 'string' &&
+        (sessionExercise.exerciseName === undefined ||
+          typeof sessionExercise.exerciseName === 'string') &&
         (sessionExercise.notes === undefined || typeof sessionExercise.notes === 'string') &&
         Array.isArray(sessionExercise.sets) &&
         sessionExercise.sets.every((set) => {
@@ -88,5 +91,17 @@ export async function saveWorkoutSession(session: WorkoutSessionRecord): Promise
     session,
     ...existingSessions.filter((existingSession) => existingSession.id !== session.id),
   ].sort((first, second) => second.completedAt.localeCompare(first.completedAt));
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedSessions));
+}
+
+export async function updateWorkoutSession(session: WorkoutSessionRecord): Promise<void> {
+  const existingSessions = await loadWorkoutSessions();
+  if (!existingSessions.some((existingSession) => existingSession.id === session.id)) {
+    throw new Error('Muokattavaa treeniä ei löytynyt tallennuksesta.');
+  }
+
+  const updatedSessions = existingSessions
+    .map((existingSession) => (existingSession.id === session.id ? session : existingSession))
+    .sort((first, second) => second.completedAt.localeCompare(first.completedAt));
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedSessions));
 }
