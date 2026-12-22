@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  BackHandler,
   Keyboard,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -40,6 +42,8 @@ type PlannedExerciseDraft = {
   exerciseId: string;
   sets: SetDraft[];
 };
+
+type FormConfirmation = 'save' | 'exit' | null;
 
 function createWorkoutTemplateId() {
   return `template-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -96,6 +100,7 @@ export function WorkoutTemplateForm({
   const [isSavingCustomEdit, setIsSavingCustomEdit] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmation, setConfirmation] = useState<FormConfirmation>(null);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const plannedExercisesWidth = Math.max(
     0,
@@ -125,6 +130,20 @@ export function WorkoutTemplateForm({
         }),
     );
   const canSave = arePlannedSetsValid && !isSaving;
+  const requestExit = useCallback(() => {
+    if (isSaving) return;
+    Keyboard.dismiss();
+    setConfirmation('exit');
+  }, [isSaving]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      requestExit();
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [requestExit]);
 
   useEffect(() => {
     let isMounted = true;
@@ -360,6 +379,19 @@ export function WorkoutTemplateForm({
     }
   };
 
+  const confirmAction = () => {
+    if (confirmation === 'exit') {
+      setConfirmation(null);
+      onCancel();
+      return;
+    }
+
+    if (confirmation === 'save') {
+      setConfirmation(null);
+      void handleSave();
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <Sortable.PortalProvider enabled>
@@ -372,7 +404,7 @@ export function WorkoutTemplateForm({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Takaisin etusivulle"
-            onPress={onCancel}
+            onPress={requestExit}
             style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
             <Text style={styles.backArrow}>‹</Text>
             <Text style={styles.backLabel}>Takaisin</Text>
@@ -759,7 +791,10 @@ export function WorkoutTemplateForm({
           <Pressable
             accessibilityRole="button"
             disabled={!canSave}
-            onPress={() => void handleSave()}
+            onPress={() => {
+              Keyboard.dismiss();
+              setConfirmation('save');
+            }}
             style={({ pressed }) => [
               styles.saveButton,
               !canSave && styles.saveButtonDisabled,
@@ -785,6 +820,70 @@ export function WorkoutTemplateForm({
           </Text>
           </Animated.ScrollView>
         </View>
+        <Modal
+          animationType="fade"
+          onRequestClose={() => setConfirmation(null)}
+          statusBarTranslucent
+          transparent
+          visible={confirmation !== null}>
+          <View style={styles.confirmationOverlay}>
+            <Pressable
+              accessibilityLabel="Sulje vahvistus"
+              accessibilityRole="button"
+              onPress={() => setConfirmation(null)}
+              style={StyleSheet.absoluteFill}
+            />
+            <View accessibilityViewIsModal style={styles.confirmationCard}>
+              <Text style={styles.confirmationTitle}>
+                {confirmation === 'save'
+                  ? initialTemplate
+                    ? 'Tallennetaanko muutokset?'
+                    : 'Tallennetaanko treenipohja?'
+                  : initialTemplate
+                    ? 'Poistutaanko treenipohjan muokkauksesta?'
+                    : 'Poistutaanko treenipohjan luonnista?'}
+              </Text>
+              <Text style={styles.confirmationDescription}>
+                {confirmation === 'save'
+                  ? initialTemplate
+                    ? 'Muutokset tallentuvat tähän pohjaan seuraavia treenejä varten.'
+                    : 'Treenipohja tallennetaan tälle laitteelle.'
+                  : `Tallentamattomat muutokset katoavat. Haluatko varmasti poistua ${initialTemplate ? 'muokkauksesta' : 'luonnista'}?`}
+              </Text>
+              <View style={styles.confirmationActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setConfirmation(null)}
+                  style={({ pressed }) => [
+                    styles.confirmationSecondaryButton,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={styles.confirmationSecondaryText}>
+                    {confirmation === 'save' ? 'Palaa muokkaukseen' : 'Jatka muokkausta'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={confirmAction}
+                  style={({ pressed }) => [
+                    confirmation === 'save'
+                      ? styles.confirmationPrimaryButton
+                      : styles.confirmationExitButton,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text
+                    style={
+                      confirmation === 'save'
+                        ? styles.confirmationPrimaryText
+                        : styles.confirmationExitText
+                    }>
+                    {confirmation === 'save' ? 'Tallenna' : 'Poistu etusivulle'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </Sortable.PortalProvider>
     </SafeAreaView>
   );
@@ -1237,6 +1336,85 @@ const styles = StyleSheet.create({
     marginTop: -14,
     color: colors.muted,
     fontSize: 12,
+    textAlign: 'center',
+  },
+  confirmationOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.68)',
+  },
+  confirmationCard: {
+    width: '100%',
+    maxWidth: 420,
+    gap: 13,
+    padding: 22,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  confirmationTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  confirmationDescription: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  confirmationActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  confirmationSecondaryButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  confirmationSecondaryText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  confirmationPrimaryButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: colors.pink,
+  },
+  confirmationPrimaryText: {
+    color: '#1A0B11',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  confirmationExitButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: '#5B1D32',
+  },
+  confirmationExitText: {
+    color: '#FFD4E0',
+    fontSize: 12,
+    fontWeight: '800',
     textAlign: 'center',
   },
   pressed: {
