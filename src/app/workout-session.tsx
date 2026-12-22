@@ -475,7 +475,11 @@ export default function WorkoutSessionScreen() {
                   setDialog({ type: 'exit' });
                 }}
                 style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
-                <Text style={styles.backButtonText}>←</Text>
+                <View style={styles.backArrowIcon}>
+                  <View style={styles.backArrowShaft} />
+                  <View style={styles.backArrowHeadTop} />
+                  <View style={styles.backArrowHeadBottom} />
+                </View>
               </Pressable>
               <View style={styles.headerText}>
                 <Text style={styles.eyebrow}>TREENI KÄYNNISSÄ</Text>
@@ -955,10 +959,39 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
-  backButtonText: {
-    color: colors.text,
-    fontSize: 24,
-    lineHeight: 28,
+  backArrowIcon: {
+    width: 24,
+    height: 24,
+    position: 'relative',
+  },
+  backArrowShaft: {
+    position: 'absolute',
+    left: 4,
+    top: 11,
+    width: 15,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: colors.text,
+  },
+  backArrowHeadTop: {
+    position: 'absolute',
+    left: 3,
+    top: 7,
+    width: 9,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: colors.text,
+    transform: [{ rotate: '-45deg' }],
+  },
+  backArrowHeadBottom: {
+    position: 'absolute',
+    left: 3,
+    bottom: 7,
+    width: 9,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: colors.text,
+    transform: [{ rotate: '45deg' }],
   },
   headerText: {
     flex: 1,
@@ -1201,7 +1234,7 @@ const styles = StyleSheet.create({
   exerciseFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
     flexWrap: 'wrap',
     gap: 10,
     marginTop: 2,

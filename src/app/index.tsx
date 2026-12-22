@@ -207,7 +207,11 @@ export default function HomeScreen() {
               <Text style={styles.primaryButtonText}>
                 {featuredTemplate ? 'Aloita treeni' : 'Luo treenipohja'}
               </Text>
-              <Text style={styles.primaryButtonArrow}>→</Text>
+              <View style={styles.primaryButtonArrow}>
+                <View style={styles.primaryButtonArrowShaft} />
+                <View style={styles.primaryButtonArrowHeadTop} />
+                <View style={styles.primaryButtonArrowHeadBottom} />
+              </View>
             </Pressable>
           </View>
 
@@ -521,10 +525,40 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   primaryButtonArrow: {
-    color: '#1A0B11',
-    fontSize: 23,
-    lineHeight: 25,
-    fontWeight: '600',
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  primaryButtonArrowShaft: {
+    position: 'absolute',
+    left: 3,
+    top: 11,
+    width: 15,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: '#1A0B11',
+  },
+  primaryButtonArrowHeadTop: {
+    position: 'absolute',
+    top: 7,
+    right: 3,
+    width: 8,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: '#1A0B11',
+    transform: [{ rotate: '45deg' }],
+  },
+  primaryButtonArrowHeadBottom: {
+    position: 'absolute',
+    right: 3,
+    bottom: 7,
+    width: 8,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: '#1A0B11',
+    transform: [{ rotate: '-45deg' }],
   },
   statsRow: {
     flexDirection: 'row',
@@ -639,11 +673,15 @@ const styles = StyleSheet.create({
   workoutArrow: {
     color: colors.muted,
     fontSize: 26,
-    lineHeight: 28,
+    lineHeight: 26,
+    includeFontPadding: false,
+    textAlign: 'center',
+    textAlignVertical: 'center',
   },
   startWorkoutAction: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 1,
+    gap: 4,
   },
   startWorkoutText: {
     color: colors.pink,
@@ -653,7 +691,10 @@ const styles = StyleSheet.create({
   startWorkoutArrow: {
     color: colors.pink,
     fontSize: 21,
-    lineHeight: 21,
+    lineHeight: 22,
+    includeFontPadding: false,
+    textAlign: 'center',
+    textAlignVertical: 'center',
   },
   secondaryButton: {
     minHeight: 54,
