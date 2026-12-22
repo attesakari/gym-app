@@ -8,7 +8,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Sortable from 'react-native-sortables';
 
 import { BrandColors as colors } from '@/constants/theme';
 import {
@@ -60,6 +62,7 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
   const [isSavingCustomEdit, setIsSavingCustomEdit] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const currentExercises = [
     ...EXERCISE_OPTIONS.filter((exercise) => exercise.muscleGroup === selectedMuscleGroup),
     ...customExercises.filter(
@@ -321,11 +324,13 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <View style={styles.screen}>
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="never"
-          showsVerticalScrollIndicator={false}>
+      <Sortable.PortalProvider enabled>
+        <View style={styles.screen}>
+          <Animated.ScrollView
+            ref={scrollRef}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="never"
+            showsVerticalScrollIndicator={false}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Takaisin etusivulle"
@@ -338,7 +343,6 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
           <View style={styles.heading}>
             <Text style={styles.eyebrow}>UUSI POHJA</Text>
             <Text style={styles.title}>Luo treenipohja</Text>
-            <Text style={styles.subtitle}>Valitse nimi ja liikkeet, joita haluat käyttää.</Text>
           </View>
 
           <View style={styles.fieldGroup}>
@@ -357,9 +361,6 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
               style={styles.textInput}
               value={name}
             />
-            <Text style={styles.nameHint}>
-              Nimen voi jättää tyhjäksi; silloin pohjan nimeksi tulee {defaultName}.
-            </Text>
           </View>
 
           <View style={styles.exerciseSection}>
@@ -581,81 +582,126 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
                 <Text style={styles.fieldLabel}>Sarjat ja painot</Text>
                 <Text style={styles.selectionCount}>{plannedExercises.length} liikettä</Text>
               </View>
-              {plannedExercises.map((exercisePlan) => {
-                const exercise = [...EXERCISE_OPTIONS, ...customExercises].find(
-                  (option) => option.id === exercisePlan.exerciseId,
-                );
-                return (
-                  <View key={exercisePlan.exerciseId} style={styles.plannedExerciseCard}>
-                    <View style={styles.plannedExerciseHeading}>
-                      <Text style={styles.plannedExerciseName}>
-                        {exercise?.name ?? exercisePlan.exerciseId}
-                      </Text>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Poista ${exercise?.name ?? 'liike'} pohjasta`}
-                        onPress={() => toggleExercise(exercisePlan.exerciseId)}
-                        style={({ pressed }) => pressed && styles.pressed}>
-                        <Text style={styles.removeExerciseText}>Poista pohjasta</Text>
-                      </Pressable>
-                    </View>
-                    <Text style={styles.previousPerformance}>
-                      Aiempi suoritus: ei vielä kirjattuja treenejä
-                    </Text>
-                    <View style={styles.setColumnHeadings}>
-                      <Text style={styles.setNumberHeading}>Sarja</Text>
-                      <Text style={styles.setColumnHeading}>Kg</Text>
-                      <Text style={styles.setColumnHeading}>Toistot</Text>
-                      <View style={styles.removeSetSpacer} />
-                    </View>
-                    {exercisePlan.sets.map((set, index) => (
-                      <View key={`${exercisePlan.exerciseId}-${index}`} style={styles.setRow}>
-                        <Text style={styles.setNumber}>{index + 1}</Text>
-                        <TextInput
-                          accessibilityLabel={`${exercise?.name ?? 'Liike'}, sarja ${index + 1}, paino kilogrammoina`}
-                          keyboardType="decimal-pad"
-                          maxLength={7}
-                          onChangeText={(value) =>
-                            updateSet(exercisePlan.exerciseId, index, 'weightKg', value)
-                          }
-                          placeholder="—"
-                          placeholderTextColor={colors.muted}
-                          style={styles.setInput}
-                          value={set.weightKg}
-                        />
-                        <TextInput
-                          accessibilityLabel={`${exercise?.name ?? 'Liike'}, sarja ${index + 1}, toistot`}
-                          keyboardType="number-pad"
-                          maxLength={3}
-                          onChangeText={(value) =>
-                            updateSet(exercisePlan.exerciseId, index, 'reps', value)
-                          }
-                          style={styles.setInput}
-                          value={set.reps}
-                        />
+              <Text style={styles.dragHint}>Pidä kiinni kahvasta ja vedä liike uuteen kohtaan.</Text>
+              <Sortable.Flex
+                customHandle
+                flexDirection="column"
+                flexWrap="nowrap"
+                width="fill"
+                gap={12}
+                scrollableRef={scrollRef}
+                dragActivationDelay={180}
+                activeItemScale={1.02}
+                inactiveItemOpacity={1}
+                onDragEnd={({ order }) =>
+                  setPlannedExercises((current) => order(current))
+                }>
+                {plannedExercises.map((exercisePlan) => {
+                  const exercise = [...EXERCISE_OPTIONS, ...customExercises].find(
+                    (option) => option.id === exercisePlan.exerciseId,
+                  );
+                  return (
+                    <View
+                      key={exercisePlan.exerciseId}
+                      style={styles.plannedExerciseCard}>
+                        <View style={styles.plannedExerciseHeading}>
+                          <Text style={styles.plannedExerciseName}>
+                            {exercise?.name ?? exercisePlan.exerciseId}
+                          </Text>
+                          <View style={styles.plannedExerciseActions}>
+                            <Sortable.Handle style={styles.dragHandle}>
+                              <View
+                                accessible
+                                accessibilityRole="button"
+                                accessibilityLabel={`Raahaa ${exercise?.name ?? 'liike'} järjestääksesi`}
+                                accessibilityHint="Pidä painettuna ja vedä liike uuteen kohtaan"
+                                pointerEvents="none"
+                                style={styles.dragHandleContent}>
+                                <View style={styles.dragDotsColumn}>
+                                  <View style={styles.dragDot} />
+                                  <View style={styles.dragDot} />
+                                  <View style={styles.dragDot} />
+                                </View>
+                                <View style={styles.dragDotsColumn}>
+                                  <View style={styles.dragDot} />
+                                  <View style={styles.dragDot} />
+                                  <View style={styles.dragDot} />
+                                </View>
+                              </View>
+                            </Sortable.Handle>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Poista ${exercise?.name ?? 'liike'} pohjasta`}
+                              onPress={() => toggleExercise(exercisePlan.exerciseId)}
+                              style={({ pressed }) => pressed && styles.pressed}>
+                              <Text style={styles.removeExerciseText}>Poista pohjasta</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                        <Text style={styles.previousPerformance}>
+                          Aiempi suoritus: ei vielä kirjattuja treenejä
+                        </Text>
+                        <View style={styles.setColumnHeadings}>
+                          <Text style={styles.setNumberHeading}>Sarja</Text>
+                          <Text style={styles.setColumnHeading}>Kg</Text>
+                          <Text style={styles.setColumnHeading}>Toistot</Text>
+                          <View style={styles.removeSetSpacer} />
+                        </View>
+                        {exercisePlan.sets.map((set, setIndex) => (
+                          <View
+                            key={`${exercisePlan.exerciseId}-${setIndex}`}
+                            style={styles.setRow}>
+                            <Text style={styles.setNumber}>{setIndex + 1}</Text>
+                            <TextInput
+                              accessibilityLabel={`${exercise?.name ?? 'Liike'}, sarja ${setIndex + 1}, paino kilogrammoina`}
+                              keyboardType="decimal-pad"
+                              maxLength={7}
+                              onChangeText={(value) =>
+                                updateSet(exercisePlan.exerciseId, setIndex, 'weightKg', value)
+                              }
+                              placeholder="—"
+                              placeholderTextColor={colors.muted}
+                              style={styles.setInput}
+                              value={set.weightKg}
+                            />
+                            <TextInput
+                              accessibilityLabel={`${exercise?.name ?? 'Liike'}, sarja ${setIndex + 1}, toistot`}
+                              keyboardType="number-pad"
+                              maxLength={3}
+                              onChangeText={(value) =>
+                                updateSet(exercisePlan.exerciseId, setIndex, 'reps', value)
+                              }
+                              style={styles.setInput}
+                              value={set.reps}
+                            />
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Poista sarja ${setIndex + 1}`}
+                              disabled={exercisePlan.sets.length === 1}
+                              onPress={() => removeSet(exercisePlan.exerciseId, setIndex)}
+                              style={({ pressed }) => [
+                                styles.removeSetButton,
+                                exercisePlan.sets.length === 1 &&
+                                  styles.removeSetButtonDisabled,
+                                pressed && styles.pressed,
+                              ]}>
+                              <Text style={styles.removeSetText}>−</Text>
+                            </Pressable>
+                          </View>
+                        ))}
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={`Poista sarja ${index + 1}`}
-                          disabled={exercisePlan.sets.length === 1}
-                          onPress={() => removeSet(exercisePlan.exerciseId, index)}
+                          onPress={() => addSet(exercisePlan.exerciseId)}
                           style={({ pressed }) => [
-                            styles.removeSetButton,
-                            exercisePlan.sets.length === 1 && styles.removeSetButtonDisabled,
+                            styles.addSetButton,
                             pressed && styles.pressed,
                           ]}>
-                          <Text style={styles.removeSetText}>−</Text>
+                          <Text style={styles.addSetText}>+ Lisää sarja</Text>
                         </Pressable>
                       </View>
-                    ))}
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => addSet(exercisePlan.exerciseId)}
-                      style={({ pressed }) => [styles.addSetButton, pressed && styles.pressed]}>
-                      <Text style={styles.addSetText}>+ Lisää sarja</Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
+                  );
+                })}
+              </Sortable.Flex>
             </View>
           )}
 
@@ -684,10 +730,11 @@ export function WorkoutTemplateForm({ defaultName, onCancel, onSave }: WorkoutTe
             </Text>
           )}
           <Text style={styles.helperText}>
-            Pohja tallennetaan tälle laitteelle. Nimi on valinnainen; oletusnimi on {defaultName}.
+            Pohja tallennetaan tälle laitteelle.
           </Text>
-        </ScrollView>
-      </View>
+          </Animated.ScrollView>
+        </View>
+      </Sortable.PortalProvider>
     </SafeAreaView>
   );
 }
@@ -744,11 +791,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.7,
   },
-  subtitle: {
-    color: colors.muted,
-    fontSize: 14,
-    lineHeight: 21,
-  },
   fieldGroup: {
     gap: 10,
   },
@@ -766,11 +808,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     color: colors.text,
     fontSize: 15,
-  },
-  nameHint: {
-    color: colors.muted,
-    fontSize: 12,
-    lineHeight: 18,
   },
   exerciseSection: {
     gap: 12,
@@ -966,8 +1003,16 @@ const styles = StyleSheet.create({
   },
   plannedExercisesSection: {
     gap: 12,
+    marginHorizontal: -8,
+  },
+  dragHint: {
+    marginTop: -6,
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 16,
   },
   plannedExerciseCard: {
+    width: '100%',
     gap: 10,
     padding: 14,
     borderRadius: 18,
@@ -986,6 +1031,37 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 14,
     fontWeight: '700',
+  },
+  plannedExerciseActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  dragHandle: {
+    width: 40,
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderRadius: 11,
+    backgroundColor: colors.surfaceRaised,
+  },
+  dragHandleContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  dragDotsColumn: {
+    gap: 3,
+  },
+  dragDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.muted,
   },
   removeExerciseText: {
     color: colors.muted,
