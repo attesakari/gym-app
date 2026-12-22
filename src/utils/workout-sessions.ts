@@ -9,6 +9,7 @@ export type WorkoutSessionSet = {
 export type WorkoutSessionExercise = {
   exerciseId: string;
   sets: WorkoutSessionSet[];
+  notes?: string;
 };
 
 export type WorkoutSessionRecord = {
@@ -39,6 +40,7 @@ function isWorkoutSessionRecord(value: unknown): value is WorkoutSessionRecord {
       const sessionExercise = exercise as Record<string, unknown>;
       return (
         typeof sessionExercise.exerciseId === 'string' &&
+        (sessionExercise.notes === undefined || typeof sessionExercise.notes === 'string') &&
         Array.isArray(sessionExercise.sets) &&
         sessionExercise.sets.every((set) => {
           if (typeof set !== 'object' || set === null) return false;

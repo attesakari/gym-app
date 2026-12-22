@@ -26,6 +26,7 @@ export type PlannedSet = {
 export type PlannedExercise = {
   exerciseId: string;
   sets: PlannedSet[];
+  notes?: string;
 };
 
 export const EXERCISE_OPTIONS: ExerciseOption[] = [
@@ -91,6 +92,7 @@ function isPlannedExercise(value: unknown): value is PlannedExercise {
   return (
     typeof plan.exerciseId === 'string' &&
     plan.exerciseId.length > 0 &&
+    (plan.notes === undefined || typeof plan.notes === 'string') &&
     Array.isArray(plan.sets) &&
     plan.sets.length > 0 &&
     plan.sets.every((set) => {

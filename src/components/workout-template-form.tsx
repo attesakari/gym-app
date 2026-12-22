@@ -41,6 +41,7 @@ type SetDraft = {
 type PlannedExerciseDraft = {
   exerciseId: string;
   sets: SetDraft[];
+  notes: string;
 };
 
 type FormConfirmation = 'save' | 'exit' | null;
@@ -62,6 +63,7 @@ function getInitialPlannedExercises(template?: WorkoutTemplate): PlannedExercise
 
     return {
       exerciseId,
+      notes: plan?.notes ?? '',
       sets: sets.map((set) => ({
         reps: String(set.reps),
         weightKg: set.weightKg === null ? '' : String(set.weightKg),
@@ -85,6 +87,7 @@ export function WorkoutTemplateForm({
 }: WorkoutTemplateFormProps) {
   const { width: windowWidth } = useWindowDimensions();
   const [name, setName] = useState(initialTemplate?.name ?? '');
+  const [openNotesExerciseId, setOpenNotesExerciseId] = useState<string | null>(null);
   const [plannedExercises, setPlannedExercises] = useState<PlannedExerciseDraft[]>(() =>
     getInitialPlannedExercises(initialTemplate),
   );
@@ -175,6 +178,7 @@ export function WorkoutTemplateForm({
             ...selected,
             {
               exerciseId,
+              notes: '',
               sets: [
                 { reps: '8', weightKg: '' },
                 { reps: '8', weightKg: '' },
@@ -184,6 +188,14 @@ export function WorkoutTemplateForm({
           ],
     );
     setErrorMessage(null);
+  };
+
+  const updateExerciseNotes = (exerciseId: string, notes: string) => {
+    setPlannedExercises((planned) =>
+      planned.map((exercise) =>
+        exercise.exerciseId === exerciseId ? { ...exercise, notes } : exercise,
+      ),
+    );
   };
 
   const updateSet = (
@@ -247,6 +259,7 @@ export function WorkoutTemplateForm({
               ...selected,
               {
                 exerciseId: result.exercise.id,
+                notes: '',
                 sets: [
                   { reps: '8', weightKg: '' },
                   { reps: '8', weightKg: '' },
@@ -360,6 +373,7 @@ export function WorkoutTemplateForm({
         exercisePlans: plannedExercises.map(
           (exercise): PlannedExercise => ({
             exerciseId: exercise.exerciseId,
+            notes: exercise.notes.trim() ? exercise.notes : undefined,
             sets: exercise.sets.map(
               (set): PlannedSet => ({
                 reps: Number(set.reps),
@@ -686,6 +700,28 @@ export function WorkoutTemplateForm({
                             {exercise?.name ?? exercisePlan.exerciseId}
                           </Text>
                           <View style={styles.plannedExerciseActions}>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`${exercise?.name ?? 'Liike'}: ${openNotesExerciseId === exercisePlan.exerciseId ? 'Piilota muistiinpano' : 'Näytä muistiinpano'}`}
+                              accessibilityState={{
+                                expanded: openNotesExerciseId === exercisePlan.exerciseId,
+                              }}
+                              onPress={() => {
+                                Keyboard.dismiss();
+                                setOpenNotesExerciseId((current) =>
+                                  current === exercisePlan.exerciseId
+                                    ? null
+                                    : exercisePlan.exerciseId,
+                                );
+                              }}
+                              style={({ pressed }) => [
+                                styles.noteToggleButton,
+                                pressed && styles.pressed,
+                              ]}>
+                              <View style={styles.infoIcon}>
+                                <Text style={styles.infoIconText}>i</Text>
+                              </View>
+                            </Pressable>
                             <Sortable.Handle style={styles.dragHandle}>
                               <View
                                 accessible
@@ -718,6 +754,25 @@ export function WorkoutTemplateForm({
                         <Text style={styles.previousPerformance}>
                           Aiempi suoritus: ei vielä kirjattuja treenejä
                         </Text>
+                        {openNotesExerciseId === exercisePlan.exerciseId && (
+                          <View style={styles.noteEditor}>
+                            <Text style={styles.noteEditorLabel}>Muistiinpano</Text>
+                            <TextInput
+                              accessibilityLabel={`${exercise?.name ?? 'Liikkeen'} muistiinpano`}
+                              autoCapitalize="sentences"
+                              blurOnSubmit={false}
+                              multiline
+                              onChangeText={(value) =>
+                                updateExerciseNotes(exercisePlan.exerciseId, value)
+                              }
+                              placeholder="Esim. laitteen säätö tai missä tapissa..."
+                              placeholderTextColor={colors.muted}
+                              style={styles.noteInput}
+                              textAlignVertical="top"
+                              value={exercisePlan.notes}
+                            />
+                          </View>
+                        )}
                         <View style={styles.setColumnHeadings}>
                           <Text style={styles.setNumberHeading}>Sarja</Text>
                           <Text style={styles.setColumnHeading}>Kg</Text>
@@ -927,6 +982,38 @@ const styles = StyleSheet.create({
   },
   heading: {
     gap: 6,
+  },
+  noteToggleButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
+  },
+  infoIcon: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.pink,
+  },
+  infoIconText: {
+    color: colors.pink,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  noteEditor: {
+    gap: 7,
+  },
+  noteEditorLabel: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: '700',
   },
   eyebrow: {
     color: colors.pink,
@@ -1354,6 +1441,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
+  },
+  noteInput: {
+    minHeight: 76,
+    maxHeight: 180,
+    padding: 12,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    color: colors.text,
+    fontSize: 13,
+    lineHeight: 18,
   },
   confirmationTitle: {
     color: colors.text,

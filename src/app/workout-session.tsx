@@ -46,6 +46,7 @@ type SetDraft = {
 type ExerciseDraft = {
   exerciseId: string;
   sets: SetDraft[];
+  notes: string;
 };
 
 type SessionDialog =
@@ -120,6 +121,7 @@ export default function WorkoutSessionScreen() {
   const [isShowingExercisePicker, setIsShowingExercisePicker] = useState(false);
   const [shouldPreventRemove, setShouldPreventRemove] = useState(true);
   const [dialog, setDialog] = useState<SessionDialog | null>(null);
+  const [openNotesExerciseId, setOpenNotesExerciseId] = useState<string | null>(null);
   const [customExerciseName, setCustomExerciseName] = useState('');
   const [customExerciseError, setCustomExerciseError] = useState<string | null>(null);
   const [isSavingCustomExercise, setIsSavingCustomExercise] = useState(false);
@@ -199,6 +201,7 @@ export default function WorkoutSessionScreen() {
           savedTemplate.exercisePlans ??
           savedTemplate.exerciseIds.map((exerciseId) => ({
             exerciseId,
+            notes: undefined,
             sets: [
               { reps: 8, weightKg: null },
               { reps: 8, weightKg: null },
@@ -214,6 +217,7 @@ export default function WorkoutSessionScreen() {
               return {
                 exerciseId,
                 sets: plan ? toDraftSets(plan.sets) : createDefaultSets(),
+                notes: plan?.notes ?? '',
               };
             }),
           );
@@ -281,6 +285,14 @@ export default function WorkoutSessionScreen() {
     setErrorMessage(null);
   };
 
+  const updateExerciseNotes = (exerciseId: string, notes: string) => {
+    setExercises((current) =>
+      current.map((exercise) =>
+        exercise.exerciseId === exerciseId ? { ...exercise, notes } : exercise,
+      ),
+    );
+  };
+
   const addSet = (exerciseId: string) => {
     setExercises((current) =>
       current.map((exercise) => {
@@ -323,7 +335,7 @@ export default function WorkoutSessionScreen() {
     setExercises((current) =>
       current.some((item) => item.exerciseId === exercise.id)
         ? current
-        : [...current, { exerciseId: exercise.id, sets: createDefaultSets() }],
+        : [...current, { exerciseId: exercise.id, sets: createDefaultSets(), notes: '' }],
     );
   };
 
@@ -360,6 +372,7 @@ export default function WorkoutSessionScreen() {
     try {
       const workoutExercises = exercises.map((exercise) => ({
         exerciseId: exercise.exerciseId,
+        notes: exercise.notes.trim() ? exercise.notes : undefined,
         sets: exercise.sets.map((set) => {
           const plannedSet = parseDraftSet(set);
           if (!plannedSet) throw new Error('Tarkista sarjojen painot ja toistomäärät.');
@@ -374,6 +387,7 @@ export default function WorkoutSessionScreen() {
         latestTemplate.exercisePlans ??
         latestTemplate.exerciseIds.map((exerciseId) => ({
           exerciseId,
+          notes: undefined,
           sets: [
             { reps: 8, weightKg: null },
             { reps: 8, weightKg: null },
@@ -386,6 +400,7 @@ export default function WorkoutSessionScreen() {
         return currentExercise
           ? {
               exerciseId,
+              notes: previousPlan?.notes,
               sets: currentExercise.sets.map(({ reps, weightKg }) => ({ reps, weightKg })),
             }
           : previousPlan ?? {
@@ -529,6 +544,28 @@ export default function WorkoutSessionScreen() {
                         <View style={styles.exerciseHeaderActions}>
                           <Pressable
                             accessibilityRole="button"
+                            accessibilityLabel={`${exerciseName(exercisePlan.exerciseId)}: ${openNotesExerciseId === exercisePlan.exerciseId ? 'Piilota muistiinpano' : 'Näytä muistiinpano'}`}
+                            accessibilityState={{
+                              expanded: openNotesExerciseId === exercisePlan.exerciseId,
+                            }}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setOpenNotesExerciseId((current) =>
+                                current === exercisePlan.exerciseId
+                                  ? null
+                                  : exercisePlan.exerciseId,
+                              );
+                            }}
+                            style={({ pressed }) => [
+                              styles.noteToggleButton,
+                              pressed && styles.pressed,
+                            ]}>
+                            <View style={styles.infoIcon}>
+                              <Text style={styles.infoIconText}>i</Text>
+                            </View>
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
                             accessibilityLabel={`Poista ${exerciseName(exercisePlan.exerciseId)} tästä treenistä`}
                             onPress={() => {
                               Keyboard.dismiss();
@@ -573,6 +610,25 @@ export default function WorkoutSessionScreen() {
                           </Sortable.Handle>
                         </View>
                       </View>
+                      {openNotesExerciseId === exercisePlan.exerciseId && (
+                        <View style={styles.noteEditor}>
+                          <Text style={styles.noteEditorLabel}>Muistiinpano</Text>
+                          <TextInput
+                            accessibilityLabel={`${exerciseName(exercisePlan.exerciseId)} muistiinpano`}
+                            autoCapitalize="sentences"
+                            blurOnSubmit={false}
+                            multiline
+                            onChangeText={(value) =>
+                              updateExerciseNotes(exercisePlan.exerciseId, value)
+                            }
+                            placeholder="Esim. laitteen säätö tai missä tapissa..."
+                            placeholderTextColor={colors.muted}
+                            style={styles.noteInput}
+                            textAlignVertical="top"
+                            value={exercisePlan.notes}
+                          />
+                        </View>
+                      )}
 
                       <View style={styles.setColumnHeadings}>
                         <Text style={styles.setNumberHeading}>Sarja</Text>
@@ -897,6 +953,9 @@ export default function WorkoutSessionScreen() {
                             setExercises((current) =>
                               current.filter((item) => item.exerciseId !== dialog.exerciseId),
                             );
+                            setOpenNotesExerciseId((current) =>
+                              current === dialog.exerciseId ? null : current,
+                            );
                             setDialog(null);
                           }
                         }}
@@ -996,6 +1055,38 @@ const styles = StyleSheet.create({
   headerText: {
     flex: 1,
     gap: 3,
+  },
+  infoIcon: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.pink,
+  },
+  infoIconText: {
+    color: colors.pink,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  noteToggleButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
+  },
+  noteEditor: {
+    gap: 7,
+  },
+  noteEditorLabel: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: '700',
   },
   eyebrow: {
     color: colors.pink,
@@ -1397,6 +1488,18 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     color: colors.text,
     fontSize: 14,
+  },
+  noteInput: {
+    minHeight: 76,
+    maxHeight: 180,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 13,
+    backgroundColor: colors.background,
+    color: colors.text,
+    fontSize: 13,
+    lineHeight: 18,
   },
   dialogActions: {
     flexDirection: 'row',
