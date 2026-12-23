@@ -62,6 +62,7 @@ export type WorkoutTemplate = {
 const STORAGE_KEY = '@forma/workout-templates-v1';
 const CUSTOM_EXERCISES_STORAGE_KEY = '@forma/custom-exercises-v1';
 const FAVORITE_EXERCISES_STORAGE_KEY = '@forma/favorite-exercises-v1';
+const FAVORITE_TEMPLATES_STORAGE_KEY = '@forma/favorite-templates-v1';
 
 function isMuscleGroupId(value: unknown): value is MuscleGroupId {
   return MUSCLE_GROUPS.some((group) => group.id === value);
@@ -178,36 +179,57 @@ export async function loadCustomExercises(): Promise<ExerciseOption[]> {
   return parsedValue;
 }
 
-export async function loadFavoriteExerciseIds(): Promise<string[]> {
-  const storedValue = await AsyncStorage.getItem(FAVORITE_EXERCISES_STORAGE_KEY);
+function isFavoriteId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+async function loadFavoriteIds(storageKey: string, label: string): Promise<string[]> {
+  const storedValue = await AsyncStorage.getItem(storageKey);
   if (storedValue === null) return [];
 
   let parsedValue: unknown;
   try {
     parsedValue = JSON.parse(storedValue);
   } catch {
-    throw new Error('Suosikkiliikkeiden tallennetut tiedot ovat virheelliset.');
+    throw new Error(`${label} tallennetut tiedot ovat virheelliset.`);
   }
 
-  if (
-    !Array.isArray(parsedValue) ||
-    !parsedValue.every((exerciseId) => typeof exerciseId === 'string' && exerciseId.length > 0)
-  ) {
-    throw new Error('Suosikkiliikkeiden tallennetut tiedot ovat virheelliset.');
+  if (!Array.isArray(parsedValue) || !parsedValue.every(isFavoriteId)) {
+    throw new Error(`${label} tallennetut tiedot ovat virheelliset.`);
   }
 
   return [...new Set(parsedValue)];
 }
 
-export async function saveFavoriteExerciseIds(exerciseIds: string[]): Promise<void> {
-  if (!exerciseIds.every((exerciseId) => exerciseId.length > 0)) {
-    throw new Error('Suosikkiliikkeiden tunnisteet ovat virheelliset.');
+async function saveFavoriteIds(
+  storageKey: string,
+  ids: string[],
+  label: string,
+): Promise<void> {
+  if (!ids.every(isFavoriteId)) {
+    throw new Error(`${label} tunnisteet ovat virheelliset.`);
   }
 
   await AsyncStorage.setItem(
-    FAVORITE_EXERCISES_STORAGE_KEY,
-    JSON.stringify([...new Set(exerciseIds)]),
+    storageKey,
+    JSON.stringify([...new Set(ids)]),
   );
+}
+
+export function loadFavoriteExerciseIds(): Promise<string[]> {
+  return loadFavoriteIds(FAVORITE_EXERCISES_STORAGE_KEY, 'Suosikkiliikkeiden');
+}
+
+export function saveFavoriteExerciseIds(exerciseIds: string[]): Promise<void> {
+  return saveFavoriteIds(FAVORITE_EXERCISES_STORAGE_KEY, exerciseIds, 'Suosikkiliikkeiden');
+}
+
+export function loadFavoriteTemplateIds(): Promise<string[]> {
+  return loadFavoriteIds(FAVORITE_TEMPLATES_STORAGE_KEY, 'Suosikkitreenipohjien');
+}
+
+export function saveFavoriteTemplateIds(templateIds: string[]): Promise<void> {
+  return saveFavoriteIds(FAVORITE_TEMPLATES_STORAGE_KEY, templateIds, 'Suosikkitreenipohjien');
 }
 
 async function saveCustomExercises(exercises: ExerciseOption[]): Promise<void> {

@@ -8,7 +8,9 @@ import { BrandColors as colors } from '@/constants/theme';
 import {
   loadCustomExercises,
   EXERCISE_OPTIONS,
+  loadFavoriteTemplateIds,
   loadWorkoutTemplates,
+  saveFavoriteTemplateIds,
   saveWorkoutTemplates,
   type ExerciseOption,
   type WorkoutTemplate,
@@ -37,18 +39,23 @@ function getCompletedSetCount(session: WorkoutSessionRecord) {
 
 export default function HomeScreen() {
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
+  const [favoriteTemplateIds, setFavoriteTemplateIds] = useState<string[]>([]);
   const [latestSession, setLatestSession] = useState<WorkoutSessionRecord | null>(null);
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
   const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
   const [isLoadingLatestSession, setIsLoadingLatestSession] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [favoriteTemplateLoadError, setFavoriteTemplateLoadError] = useState<string | null>(null);
+  const [favoriteTemplateSaveError, setFavoriteTemplateSaveError] = useState<string | null>(null);
+  const [favoriteTemplateNotice, setFavoriteTemplateNotice] = useState<string | null>(null);
   const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
   const [customExerciseStorageError, setCustomExerciseStorageError] = useState<string | null>(
     null,
   );
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
+  const [isSavingFavoriteTemplate, setIsSavingFavoriteTemplate] = useState(false);
 
   const refreshLatestSession = useCallback(async () => {
     setIsLoadingLatestSession(true);
@@ -73,14 +80,27 @@ export default function HomeScreen() {
 
   useEffect(() => {
     let isMounted = true;
-    loadWorkoutTemplates()
-      .then((savedTemplates) => {
-        if (isMounted) setTemplates(savedTemplates);
-      })
-      .catch((error: unknown) => {
-        if (isMounted) {
+    Promise.allSettled([loadWorkoutTemplates(), loadFavoriteTemplateIds()])
+      .then(([templatesResult, favoritesResult]) => {
+        if (!isMounted) return;
+
+        if (templatesResult.status === 'fulfilled') {
+          setTemplates(templatesResult.value);
+        } else {
           setStorageError(
-            error instanceof Error ? error.message : 'Treenipohjia ei voitu ladata.',
+            templatesResult.reason instanceof Error
+              ? templatesResult.reason.message
+              : 'Treenipohjia ei voitu ladata.',
+          );
+        }
+
+        if (favoritesResult.status === 'fulfilled') {
+          setFavoriteTemplateIds(favoritesResult.value);
+        } else {
+          setFavoriteTemplateLoadError(
+            favoritesResult.reason instanceof Error
+              ? favoritesResult.reason.message
+              : 'Suosikkitreenipohjia ei voitu ladata.',
           );
         }
       })
@@ -118,16 +138,63 @@ export default function HomeScreen() {
   const refreshTemplates = useCallback(async () => {
     setIsLoadingTemplates(true);
     setStorageError(null);
-    try {
-      setTemplates(await loadWorkoutTemplates());
-    } catch (error) {
+    setFavoriteTemplateLoadError(null);
+    const [templatesResult, favoritesResult] = await Promise.allSettled([
+      loadWorkoutTemplates(),
+      loadFavoriteTemplateIds(),
+    ]);
+
+    if (templatesResult.status === 'fulfilled') {
+      setTemplates(templatesResult.value);
+    } else {
       setStorageError(
-        error instanceof Error ? error.message : 'Treenipohjia ei voitu ladata.',
+        templatesResult.reason instanceof Error
+          ? templatesResult.reason.message
+          : 'Treenipohjia ei voitu ladata.',
+      );
+    }
+
+    if (favoritesResult.status === 'fulfilled') {
+      setFavoriteTemplateIds(favoritesResult.value);
+    } else {
+      setFavoriteTemplateLoadError(
+        favoritesResult.reason instanceof Error
+          ? favoritesResult.reason.message
+          : 'Suosikkitreenipohjia ei voitu ladata.',
+      );
+    }
+    setIsLoadingTemplates(false);
+  }, []);
+
+  const toggleFavoriteTemplate = async (templateId: string) => {
+    if (isSavingFavoriteTemplate || favoriteTemplateLoadError) return;
+
+    const previousFavorites = favoriteTemplateIds;
+    const isFavorite = favoriteTemplateIds.includes(templateId);
+    const updatedFavorites = isFavorite
+      ? favoriteTemplateIds.filter((id) => id !== templateId)
+      : [...favoriteTemplateIds, templateId];
+    setIsSavingFavoriteTemplate(true);
+    setFavoriteTemplateSaveError(null);
+    setFavoriteTemplateNotice(null);
+    setFavoriteTemplateIds(updatedFavorites);
+
+    try {
+      await saveFavoriteTemplateIds(updatedFavorites);
+      setFavoriteTemplateNotice(
+        isFavorite
+          ? 'Poistettu suosikeista.'
+          : 'Lisätty suosikiksi ja siirretty listan kärkeen.',
+      );
+    } catch (error) {
+      setFavoriteTemplateIds(previousFavorites);
+      setFavoriteTemplateSaveError(
+        error instanceof Error ? error.message : 'Treenipohjan suosikkia ei voitu tallentaa.',
       );
     } finally {
-      setIsLoadingTemplates(false);
+      setIsSavingFavoriteTemplate(false);
     }
-  }, []);
+  };
 
   const refreshCustomExercises = useCallback(async () => {
     setIsLoadingCustomExercises(true);
@@ -173,6 +240,11 @@ export default function HomeScreen() {
   }
 
   const allExercises = [...EXERCISE_OPTIONS, ...customExercises];
+  const favoriteTemplateSet = new Set(favoriteTemplateIds);
+  const orderedTemplates = [
+    ...templates.filter((template) => favoriteTemplateSet.has(template.id)),
+    ...templates.filter((template) => !favoriteTemplateSet.has(template.id)),
+  ];
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -180,18 +252,6 @@ export default function HomeScreen() {
         <ScrollView
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
-            <View style={styles.brand}>
-              <View style={styles.brandMark}>
-                <Text style={styles.brandMarkText}>F</Text>
-              </View>
-              <Text style={styles.brandName}>FORMA</Text>
-            </View>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>A</Text>
-            </View>
-          </View>
-
           <View style={styles.greeting}>
             <Text style={styles.eyebrow}>TREENIPÄIVÄ</Text>
             <Text style={styles.greetingTitle}>Let&apos;s go luteet</Text>
@@ -204,6 +264,19 @@ export default function HomeScreen() {
               {templates.length > 0 ? `${templates.length} KPL` : 'OMAT POHJAT'}
             </Text>
           </View>
+          {favoriteTemplateLoadError ? (
+            <Text accessibilityRole="alert" style={styles.favoriteError}>
+              {favoriteTemplateLoadError} Suosikkeja ei voi muuttaa ennen kuin ne on ladattu.
+            </Text>
+          ) : favoriteTemplateSaveError ? (
+            <Text accessibilityRole="alert" style={styles.favoriteError}>
+              {favoriteTemplateSaveError}
+            </Text>
+          ) : favoriteTemplateNotice ? (
+            <Text accessibilityLiveRegion="polite" style={styles.favoriteNotice}>
+              {favoriteTemplateNotice}
+            </Text>
+          ) : null}
 
           {customExerciseStorageError && (
             <View style={styles.emptyTemplatesCard}>
@@ -237,7 +310,7 @@ export default function HomeScreen() {
               </Text>
             </View>
           ) : (
-            templates.map((template) => {
+            orderedTemplates.map((template) => {
               const exerciseSummary = template.exerciseIds
                 .map((id) => allExercises.find((exercise) => exercise.id === id)?.name ?? id)
                 .slice(0, 2)
@@ -252,17 +325,39 @@ export default function HomeScreen() {
                 <View key={template.id} style={styles.workoutCard}>
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel={
+                      favoriteTemplateSet.has(template.id)
+                        ? `Poista ${template.name} suosikeista`
+                        : `Lisää ${template.name} suosikiksi`
+                    }
+                    accessibilityState={{
+                      selected: favoriteTemplateSet.has(template.id),
+                      disabled: isSavingFavoriteTemplate || favoriteTemplateLoadError !== null,
+                    }}
+                    disabled={isSavingFavoriteTemplate || favoriteTemplateLoadError !== null}
+                    onPress={() => void toggleFavoriteTemplate(template.id)}
+                    style={({ pressed }) => [
+                      styles.workoutFavoriteButton,
+                      (isSavingFavoriteTemplate || favoriteTemplateLoadError !== null) &&
+                        styles.workoutFavoriteButtonDisabled,
+                      pressed && styles.buttonPressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.workoutFavoriteIcon,
+                        favoriteTemplateSet.has(template.id) && styles.workoutFavoriteIconSelected,
+                      ]}>
+                      {favoriteTemplateSet.has(template.id) ? '★' : '☆'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
                     onPress={startWorkout}
                     style={({ pressed }) => [
                       styles.templateStartArea,
                       pressed && styles.buttonPressed,
                     ]}>
-                    <View style={styles.workoutIcon}>
-                      <Text style={styles.workoutIconText}>
-                        {template.name.charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
                     <View style={styles.workoutDetails}>
                       <Text style={styles.workoutTitle}>{template.name}</Text>
                       <Text style={styles.workoutSubtitle}>
@@ -394,50 +489,6 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
     gap: 22,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  brand: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  brandMark: {
-    width: 34,
-    height: 34,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.pink,
-  },
-  brandMarkText: {
-    color: colors.text,
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  brandName: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 2.2,
-  },
-  avatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceRaised,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  avatarText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '700',
-  },
   greeting: {
     gap: 5,
     marginTop: 4,
@@ -506,6 +557,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  favoriteNotice: {
+    marginTop: -12,
+    color: colors.pink,
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  favoriteError: {
+    marginTop: -12,
+    color: '#F6B96B',
+    fontSize: 11,
+    lineHeight: 16,
+  },
   workoutCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -521,7 +585,24 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 13,
+  },
+  workoutFavoriteButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 15,
+    backgroundColor: colors.pinkTint,
+  },
+  workoutFavoriteButtonDisabled: {
+    opacity: 0.45,
+  },
+  workoutFavoriteIcon: {
+    color: colors.muted,
+    fontSize: 23,
+  },
+  workoutFavoriteIconSelected: {
+    color: colors.pink,
   },
   workoutIcon: {
     width: 44,
