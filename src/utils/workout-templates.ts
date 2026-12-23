@@ -61,6 +61,7 @@ export type WorkoutTemplate = {
 
 const STORAGE_KEY = '@forma/workout-templates-v1';
 const CUSTOM_EXERCISES_STORAGE_KEY = '@forma/custom-exercises-v1';
+const FAVORITE_EXERCISES_STORAGE_KEY = '@forma/favorite-exercises-v1';
 
 function isMuscleGroupId(value: unknown): value is MuscleGroupId {
   return MUSCLE_GROUPS.some((group) => group.id === value);
@@ -175,6 +176,38 @@ export async function loadCustomExercises(): Promise<ExerciseOption[]> {
   }
 
   return parsedValue;
+}
+
+export async function loadFavoriteExerciseIds(): Promise<string[]> {
+  const storedValue = await AsyncStorage.getItem(FAVORITE_EXERCISES_STORAGE_KEY);
+  if (storedValue === null) return [];
+
+  let parsedValue: unknown;
+  try {
+    parsedValue = JSON.parse(storedValue);
+  } catch {
+    throw new Error('Suosikkiliikkeiden tallennetut tiedot ovat virheelliset.');
+  }
+
+  if (
+    !Array.isArray(parsedValue) ||
+    !parsedValue.every((exerciseId) => typeof exerciseId === 'string' && exerciseId.length > 0)
+  ) {
+    throw new Error('Suosikkiliikkeiden tallennetut tiedot ovat virheelliset.');
+  }
+
+  return [...new Set(parsedValue)];
+}
+
+export async function saveFavoriteExerciseIds(exerciseIds: string[]): Promise<void> {
+  if (!exerciseIds.every((exerciseId) => exerciseId.length > 0)) {
+    throw new Error('Suosikkiliikkeiden tunnisteet ovat virheelliset.');
+  }
+
+  await AsyncStorage.setItem(
+    FAVORITE_EXERCISES_STORAGE_KEY,
+    JSON.stringify([...new Set(exerciseIds)]),
+  );
 }
 
 async function saveCustomExercises(exercises: ExerciseOption[]): Promise<void> {

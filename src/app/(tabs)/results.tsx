@@ -1,15 +1,24 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandColors as colors } from '@/constants/theme';
-import { EXERCISE_OPTIONS } from '@/utils/workout-templates';
+import {
+  EXERCISE_OPTIONS,
+  loadCustomExercises,
+  loadFavoriteExerciseIds,
+  MUSCLE_GROUPS,
+  saveFavoriteExerciseIds,
+  type ExerciseOption,
+  type MuscleGroupId,
+} from '@/utils/workout-templates';
 import { loadWorkoutSessions, type WorkoutSessionRecord } from '@/utils/workout-sessions';
 
 type ExerciseProgressOption = {
   id: string;
   name: string;
+  muscleGroup: MuscleGroupId;
 };
 
 type ProgressPoint = {
@@ -44,33 +53,73 @@ function estimateOneRepMax(weightKg: number, reps: number) {
   return weightKg * (1 + reps / 30);
 }
 
-function getExerciseName(exerciseId: string, savedName?: string) {
-  return (
-    savedName ||
-    EXERCISE_OPTIONS.find((exercise) => exercise.id === exerciseId)?.name ||
-    exerciseId
-  );
+function getExerciseName(
+  exerciseId: string,
+  savedName: string | undefined,
+  exerciseCatalog: Map<string, ExerciseOption>,
+) {
+  return savedName || exerciseCatalog.get(exerciseId)?.name || exerciseId;
 }
 
 export default function ResultsScreen() {
   const [sessions, setSessions] = useState<WorkoutSessionRecord[]>([]);
+  const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
+  const [favoriteExerciseIds, setFavoriteExerciseIds] = useState<string[]>([]);
+  const [selectedMuscleGroupId, setSelectedMuscleGroupId] = useState<MuscleGroupId | null>(null);
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [exerciseCatalogError, setExerciseCatalogError] = useState<string | null>(null);
+  const [favoriteLoadError, setFavoriteLoadError] = useState<string | null>(null);
+  const [favoriteSaveError, setFavoriteSaveError] = useState<string | null>(null);
+  const [favoriteNotice, setFavoriteNotice] = useState<string | null>(null);
+  const [isSavingFavorite, setIsSavingFavorite] = useState(false);
+  const favoriteSaveInProgress = useRef(false);
 
   const reloadSessions = useCallback(async (isFocused: () => boolean = () => true) => {
     setErrorMessage(null);
-    try {
-      const savedSessions = await loadWorkoutSessions();
-      if (isFocused()) setSessions(savedSessions);
-    } catch (error) {
-      if (isFocused()) {
+    setExerciseCatalogError(null);
+    setFavoriteSaveError(null);
+    setFavoriteNotice(null);
+    const [sessionsResult, exercisesResult, favoritesResult] = await Promise.allSettled([
+      loadWorkoutSessions(),
+      loadCustomExercises(),
+      loadFavoriteExerciseIds(),
+    ]);
+
+    if (isFocused()) {
+      if (sessionsResult.status === 'fulfilled') {
+        setSessions(sessionsResult.value);
+      } else {
         setErrorMessage(
-          error instanceof Error ? error.message : 'Tuloksia ei voitu ladata.',
+          sessionsResult.reason instanceof Error
+            ? sessionsResult.reason.message
+            : 'Tuloksia ei voitu ladata.',
         );
       }
-    } finally {
-      if (isFocused()) setIsLoading(false);
+
+      if (exercisesResult.status === 'fulfilled') {
+        setCustomExercises(exercisesResult.value);
+      } else {
+        setExerciseCatalogError(
+          exercisesResult.reason instanceof Error
+            ? exercisesResult.reason.message
+            : 'Liikkeiden lihasryhmiä ei voitu ladata.',
+        );
+      }
+
+      if (favoritesResult.status === 'fulfilled') {
+        setFavoriteExerciseIds(favoritesResult.value);
+        setFavoriteLoadError(null);
+      } else {
+        setFavoriteLoadError(
+          favoritesResult.reason instanceof Error
+            ? favoritesResult.reason.message
+            : 'Suosikkiliikkeitä ei voitu ladata.',
+        );
+      }
+
+      setIsLoading(false);
     }
   }, []);
 
@@ -84,30 +133,90 @@ export default function ResultsScreen() {
     }, [reloadSessions]),
   );
 
+  const exerciseCatalog = useMemo(
+    () =>
+      new Map(
+        [...EXERCISE_OPTIONS, ...customExercises].map((exercise) => [exercise.id, exercise]),
+      ),
+    [customExercises],
+  );
+
   const exerciseOptions = useMemo(() => {
     const options = new Map<string, ExerciseProgressOption>();
 
     for (const session of sessions) {
       for (const exercise of session.exercises) {
+        const catalogExercise = exerciseCatalog.get(exercise.exerciseId);
         const hasWeightedSets = exercise.sets.some(
           (set) => set.completed && set.weightKg !== null && set.weightKg > 0,
         );
-        if (hasWeightedSets && !options.has(exercise.exerciseId)) {
+        if (catalogExercise && hasWeightedSets && !options.has(exercise.exerciseId)) {
           options.set(exercise.exerciseId, {
             id: exercise.exerciseId,
-            name: getExerciseName(exercise.exerciseId, exercise.exerciseName),
+            name: getExerciseName(exercise.exerciseId, exercise.exerciseName, exerciseCatalog),
+            muscleGroup: catalogExercise.muscleGroup,
           });
         }
       }
     }
 
     return [...options.values()];
-  }, [sessions]);
+  }, [exerciseCatalog, sessions]);
 
+  const selectedMuscleGroup =
+    selectedMuscleGroupId ??
+    MUSCLE_GROUPS.find((group) =>
+      exerciseOptions.some((exercise) => exercise.muscleGroup === group.id),
+    )?.id ??
+    MUSCLE_GROUPS[0].id;
+  const favorites = useMemo(() => new Set(favoriteExerciseIds), [favoriteExerciseIds]);
+  const exercisesForSelectedGroup = useMemo(
+    () =>
+      exerciseOptions
+        .filter((exercise) => exercise.muscleGroup === selectedMuscleGroup)
+        .sort(
+          (first, second) =>
+            Number(favorites.has(second.id)) - Number(favorites.has(first.id)),
+        ),
+    [exerciseOptions, favorites, selectedMuscleGroup],
+  );
   const selectedExercise =
-    exerciseOptions.find((exercise) => exercise.id === selectedExerciseId) ??
-    exerciseOptions[0] ??
+    exercisesForSelectedGroup.find((exercise) => exercise.id === selectedExerciseId) ??
+    exercisesForSelectedGroup[0] ??
     null;
+
+  const toggleFavorite = async (exerciseId: string) => {
+    if (favoriteSaveInProgress.current || favoriteLoadError) return;
+
+    const previousFavorites = favoriteExerciseIds;
+    const removingFavorite = favorites.has(exerciseId);
+    const updatedFavorites = removingFavorite
+      ? favoriteExerciseIds.filter((id) => id !== exerciseId)
+      : [...favoriteExerciseIds, exerciseId];
+    favoriteSaveInProgress.current = true;
+    setIsSavingFavorite(true);
+    setFavoriteSaveError(null);
+    setFavoriteNotice(null);
+    setFavoriteExerciseIds(updatedFavorites);
+
+    try {
+      await saveFavoriteExerciseIds(updatedFavorites);
+      setFavoriteNotice(
+        removingFavorite
+          ? 'Poistettu suosikeista.'
+          : 'Lisätty suosikiksi ja siirretty lihasryhmän listan kärkeen.',
+      );
+    } catch (error) {
+      setFavoriteExerciseIds(previousFavorites);
+      setFavoriteNotice(null);
+      setFavoriteSaveError(
+        error instanceof Error ? error.message : 'Suosikkia ei voitu tallentaa.',
+      );
+    } finally {
+      favoriteSaveInProgress.current = false;
+      setIsSavingFavorite(false);
+    }
+  };
 
   const progressPoints = useMemo<ProgressPoint[]>(() => {
     if (!selectedExercise) return [];
@@ -202,6 +311,16 @@ export default function ResultsScreen() {
                   {errorMessage}
                 </Text>
               ) : null}
+              {exerciseCatalogError ? (
+                <Text accessibilityRole="alert" style={styles.warningText}>
+                  {exerciseCatalogError} Osa omista liikkeistä ei ehkä näy lihasryhmissä.
+                </Text>
+              ) : null}
+              {favoriteLoadError || favoriteSaveError ? (
+                <Text accessibilityRole="alert" style={styles.warningText}>
+                  {favoriteLoadError ?? favoriteSaveError}
+                </Text>
+              ) : null}
 
               <View style={styles.statsRow}>
                 <View style={styles.statCard}>
@@ -232,37 +351,117 @@ export default function ResultsScreen() {
                   ) : null}
                 </View>
 
-                {exerciseOptions.length > 0 ? (
-                  <>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.exerciseOptions}>
-                      {exerciseOptions.map((exercise) => {
-                        const isSelected = exercise.id === selectedExercise?.id;
-                        return (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: isSelected }}
-                            key={exercise.id}
-                            onPress={() => setSelectedExerciseId(exercise.id)}
-                            style={({ pressed }) => [
-                              styles.exerciseChip,
-                              isSelected && styles.exerciseChipSelected,
-                              pressed && styles.pressed,
+                <View style={styles.selectorBlock}>
+                  <Text style={styles.selectorLabel}>Lihasryhmä</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.muscleGroupOptions}>
+                    {MUSCLE_GROUPS.map((group) => {
+                      const isSelected = group.id === selectedMuscleGroup;
+                      return (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
+                          key={group.id}
+                          onPress={() => {
+                            setFavoriteNotice(null);
+                            setSelectedMuscleGroupId(group.id);
+                          }}
+                          style={({ pressed }) => [
+                            styles.muscleGroupChip,
+                            isSelected && styles.muscleGroupChipSelected,
+                            pressed && styles.pressed,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.muscleGroupChipText,
+                              isSelected && styles.muscleGroupChipTextSelected,
                             ]}>
-                            <Text
-                              numberOfLines={1}
+                            {group.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {exercisesForSelectedGroup.length > 0 ? (
+                  <>
+                    <View style={styles.selectorBlock}>
+                      <Text style={styles.selectorLabel}>Liikkeet · suosikit ensin</Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.exerciseOptions}>
+                        {exercisesForSelectedGroup.map((exercise) => {
+                          const isSelected = exercise.id === selectedExercise?.id;
+                          const isFavorite = favorites.has(exercise.id);
+                          const favoriteDisabled = isSavingFavorite || favoriteLoadError !== null;
+                          return (
+                            <View
+                              key={exercise.id}
                               style={[
-                                styles.exerciseChipText,
-                                isSelected && styles.exerciseChipTextSelected,
+                                styles.exerciseChoice,
+                                isSelected && styles.exerciseChoiceSelected,
                               ]}>
-                              {exercise.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Näytä ${exercise.name} graafi`}
+                                accessibilityState={{ selected: isSelected }}
+                                onPress={() => {
+                                  setFavoriteNotice(null);
+                                  setSelectedExerciseId(exercise.id);
+                                }}
+                                style={({ pressed }) => [
+                                  styles.exerciseChip,
+                                  pressed && styles.pressed,
+                                ]}>
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.exerciseChipText,
+                                    isSelected && styles.exerciseChipTextSelected,
+                                  ]}>
+                                  {exercise.name}
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                  isFavorite
+                                    ? `Poista ${exercise.name} suosikeista`
+                                    : `Lisää ${exercise.name} suosikiksi`
+                                }
+                                accessibilityState={{
+                                  selected: isFavorite,
+                                  disabled: favoriteDisabled,
+                                }}
+                                disabled={favoriteDisabled}
+                                onPress={() => void toggleFavorite(exercise.id)}
+                                style={({ pressed }) => [
+                                  styles.favoriteButton,
+                                  favoriteDisabled && styles.favoriteButtonDisabled,
+                                  pressed && styles.pressed,
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.favoriteIcon,
+                                    isFavorite && styles.favoriteIconSelected,
+                                  ]}>
+                                  {isFavorite ? '★' : '☆'}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                      {favoriteNotice ? (
+                        <Text accessibilityLiveRegion="polite" style={styles.favoriteNotice}>
+                          {favoriteNotice}
+                        </Text>
+                      ) : null}
+                    </View>
 
                     <View
                       accessibilityLabel={`${selectedExercise?.name} arvioitu maksimivoima. Ennätys ${formatWeight(personalBest)}.`}
@@ -291,7 +490,9 @@ export default function ResultsScreen() {
                   </>
                 ) : (
                   <Text style={styles.emptyDescription}>
-                    Kun kirjaat treeneihin painollisia tehtyjä sarjoja, näet niiden kehityksen täällä.
+                    {exerciseOptions.length === 0
+                      ? 'Kun kirjaat painollisia tehtyjä sarjoja, liikkeiden kehitys ilmestyy tänne.'
+                      : `Ryhmälle ${MUSCLE_GROUPS.find((group) => group.id === selectedMuscleGroup)?.name ?? ''} ei ole vielä painollisia suorituksia.`}
                   </Text>
                 )}
               </View>
@@ -430,22 +631,60 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
   exerciseOptions: {
-    gap: 8,
+    gap: 5,
     paddingRight: 2,
+  },
+  selectorBlock: {
+    gap: 8,
+  },
+  selectorLabel: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  muscleGroupOptions: {
+    gap: 7,
+    paddingRight: 2,
+  },
+  muscleGroupChip: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  muscleGroupChipSelected: {
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
+  },
+  muscleGroupChipText: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  muscleGroupChipTextSelected: {
+    color: colors.pink,
+  },
+  exerciseChoice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    overflow: 'hidden',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  exerciseChoiceSelected: {
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
   },
   exerciseChip: {
     maxWidth: 210,
     minHeight: 36,
     justifyContent: 'center',
     paddingHorizontal: 12,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceRaised,
-  },
-  exerciseChipSelected: {
-    borderColor: colors.pink,
-    backgroundColor: colors.pinkTint,
   },
   exerciseChipText: {
     color: colors.muted,
@@ -454,6 +693,30 @@ const styles = StyleSheet.create({
   },
   exerciseChipTextSelected: {
     color: colors.pink,
+  },
+  favoriteButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border,
+  },
+  favoriteButtonDisabled: {
+    opacity: 0.45,
+  },
+  favoriteIcon: {
+    color: colors.muted,
+    fontSize: 19,
+  },
+  favoriteIconSelected: {
+    color: colors.pink,
+  },
+  favoriteNotice: {
+    color: colors.pink,
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 16,
   },
   chart: {
     minHeight: 174,
@@ -508,6 +771,11 @@ const styles = StyleSheet.create({
     color: '#FF8FAF',
     fontSize: 13,
     lineHeight: 19,
+  },
+  warningText: {
+    color: '#F6B96B',
+    fontSize: 12,
+    lineHeight: 18,
   },
   retryText: {
     color: colors.pink,
