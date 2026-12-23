@@ -16,7 +16,11 @@ type ProgressPoint = {
   sessionId: string;
   completedAt: string;
   weightKg: number;
+  reps: number;
+  estimatedOneRepMaxKg: number;
 };
+
+const weightFormatter = new Intl.NumberFormat('fi-FI', { maximumFractionDigits: 1 });
 
 function getCompletedSetCount(session: WorkoutSessionRecord) {
   return session.exercises.reduce(
@@ -32,7 +36,12 @@ function formatShortDate(value: string) {
 }
 
 function formatWeight(weightKg: number) {
-  return `${Number(weightKg.toFixed(1))} kg`;
+  return `${weightFormatter.format(weightKg)} kg`;
+}
+
+function estimateOneRepMax(weightKg: number, reps: number) {
+  if (reps === 1) return weightKg;
+  return weightKg * (1 + reps / 30);
 }
 
 function getExerciseName(exerciseId: string, savedName?: string) {
@@ -106,17 +115,27 @@ export default function ResultsScreen() {
     return [...sessions]
       .reverse()
       .flatMap((session) => {
-        const weightKg = session.exercises
+        const bestSet = session.exercises
           .filter((exercise) => exercise.exerciseId === selectedExercise.id)
           .flatMap((exercise) => exercise.sets)
           .filter(
             (set) => set.completed && set.weightKg !== null && set.weightKg > 0,
           )
-          .reduce((maxWeight, set) => Math.max(maxWeight, set.weightKg ?? 0), 0);
+          .reduce<ProgressPoint | null>((best, set) => {
+            const weightKg = set.weightKg ?? 0;
+            const estimateKg = estimateOneRepMax(weightKg, set.reps);
+            return !best || estimateKg > best.estimatedOneRepMaxKg
+              ? {
+                  sessionId: session.id,
+                  completedAt: session.completedAt,
+                  weightKg,
+                  reps: set.reps,
+                  estimatedOneRepMaxKg: estimateKg,
+                }
+              : best;
+          }, null);
 
-        return weightKg > 0
-          ? [{ sessionId: session.id, completedAt: session.completedAt, weightKg }]
-          : [];
+        return bestSet ? [bestSet] : [];
       });
   }, [selectedExercise, sessions]);
 
@@ -132,9 +151,23 @@ export default function ResultsScreen() {
         .map((exercise) => exercise.exerciseId),
     ),
   ).size;
-  const personalBest = Math.max(0, ...progressPoints.map((point) => point.weightKg));
-  const chartMaximum = Math.max(0, ...visibleProgressPoints.map((point) => point.weightKg));
-  const chartScale = chartMaximum > 0 ? chartMaximum * 1.15 : 1;
+  const personalBest = Math.max(
+    0,
+    ...progressPoints.map((point) => point.estimatedOneRepMaxKg),
+  );
+  const chartMinimum = Math.min(
+    ...visibleProgressPoints.map((point) => point.estimatedOneRepMaxKg),
+  );
+  const chartMaximum = Math.max(
+    0,
+    ...visibleProgressPoints.map((point) => point.estimatedOneRepMaxKg),
+  );
+  const chartPadding = visibleProgressPoints.length > 0
+    ? Math.max(1.5, (chartMaximum - chartMinimum) * 0.25)
+    : 0;
+  const chartFloor = Math.max(0, chartMinimum - chartPadding);
+  const chartCeiling = chartMaximum + chartPadding;
+  const chartScale = Math.max(1, chartCeiling - chartFloor);
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -188,13 +221,13 @@ export default function ResultsScreen() {
               <View style={styles.card}>
                 <View style={styles.chartHeading}>
                   <View style={styles.chartTitleGroup}>
-                    <Text style={styles.cardTitle}>Painokehitys</Text>
-                    <Text style={styles.mutedText}>Painavin tehty sarja treenikerralla</Text>
+                    <Text style={styles.cardTitle}>Arvioitu maksimivoima</Text>
+                    <Text style={styles.mutedText}>Paino ja toistot huomioiva 1RM-arvio</Text>
                   </View>
                   {personalBest > 0 ? (
                     <View style={styles.recordBadge}>
                       <Text style={styles.recordValue}>{formatWeight(personalBest)}</Text>
-                      <Text style={styles.recordLabel}>ENNÄTYS</Text>
+                      <Text style={styles.recordLabel}>ARVIOITU 1RM</Text>
                     </View>
                   ) : null}
                 </View>
@@ -232,17 +265,25 @@ export default function ResultsScreen() {
                     </ScrollView>
 
                     <View
-                      accessibilityLabel={`${selectedExercise?.name} painokehitys. Ennätys ${formatWeight(personalBest)}.`}
+                      accessibilityLabel={`${selectedExercise?.name} arvioitu maksimivoima. Ennätys ${formatWeight(personalBest)}.`}
                       style={styles.chart}>
                       {visibleProgressPoints.map((point) => {
-                        const barHeight = Math.max(12, (point.weightKg / chartScale) * 112);
+                        const barHeight = Math.max(
+                          12,
+                          ((point.estimatedOneRepMaxKg - chartFloor) / chartScale) * 112,
+                        );
                         return (
                           <View key={point.sessionId} style={styles.chartColumn}>
                             <View style={styles.barArea}>
-                              <Text style={styles.barValue}>{formatWeight(point.weightKg)}</Text>
+                              <Text style={styles.barValue}>
+                                {formatWeight(point.estimatedOneRepMaxKg)}
+                              </Text>
                               <View style={[styles.bar, { height: barHeight }]} />
                             </View>
                             <Text style={styles.chartDate}>{formatShortDate(point.completedAt)}</Text>
+                            <Text style={styles.chartSet}>
+                              {weightFormatter.format(point.weightKg)} × {point.reps}
+                            </Text>
                           </View>
                         );
                       })}
@@ -449,9 +490,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.pink,
   },
   chartDate: {
-    paddingBottom: 8,
     color: colors.muted,
     fontSize: 9,
+  },
+  chartSet: {
+    marginBottom: 8,
+    color: colors.muted,
+    fontSize: 8,
+    fontWeight: '700',
   },
   emptyDescription: {
     color: colors.muted,
