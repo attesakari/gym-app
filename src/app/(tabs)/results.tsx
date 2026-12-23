@@ -2,7 +2,6 @@ import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { BottomNavigation } from '@/components/bottom-navigation';
 import { BrandColors as colors } from '@/constants/theme';
 
 export default function ResultsScreen() {
@@ -23,13 +22,12 @@ export default function ResultsScreen() {
             </Text>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.replace('/workouts')}
+              onPress={() => router.navigate('/workouts')}
               style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}>
               <Text style={styles.historyButtonText}>Avaa treenihistoria</Text>
             </Pressable>
           </View>
         </ScrollView>
-        <BottomNavigation activeTab="results" />
       </View>
     </SafeAreaView>
   );

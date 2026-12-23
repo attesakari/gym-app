@@ -3,7 +3,6 @@ import { router, useFocusEffect } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { BottomNavigation } from '@/components/bottom-navigation';
 import { WorkoutTemplateForm } from '@/components/workout-template-form';
 import { BrandColors as colors } from '@/constants/theme';
 import {
@@ -319,7 +318,7 @@ export default function HomeScreen() {
             <Text style={styles.sectionTitle}>Viimeisin treeni</Text>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.replace('/workouts')}
+              onPress={() => router.navigate('/workouts')}
               style={({ pressed }) => pressed && styles.buttonPressed}>
               <Text style={styles.retryText}>Kaikki treenit</Text>
             </Pressable>
@@ -372,7 +371,6 @@ export default function HomeScreen() {
           )}
         </ScrollView>
 
-        <BottomNavigation activeTab="home" />
       </View>
     </SafeAreaView>
   );

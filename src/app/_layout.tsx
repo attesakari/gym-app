@@ -4,7 +4,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 const backgroundColor = '#0B0B0F';
 
-export default function TabLayout() {
+export default function RootLayout() {
   return (
     <ThemeProvider value={DarkTheme}>
       <StatusBar style="light" />
@@ -14,7 +14,11 @@ export default function TabLayout() {
             headerShown: false,
             contentStyle: { backgroundColor },
           }}
-        />
+        >
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="workout-details" />
+          <Stack.Screen name="workout-session" />
+        </Stack>
       </GestureHandlerRootView>
     </ThemeProvider>
   );

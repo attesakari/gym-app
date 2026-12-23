@@ -3,7 +3,6 @@ import { router, useFocusEffect } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { BottomNavigation } from '@/components/bottom-navigation';
 import { BrandColors as colors } from '@/constants/theme';
 import { loadWorkoutSessions, type WorkoutSessionRecord } from '@/utils/workout-sessions';
 
@@ -119,7 +118,6 @@ export default function WorkoutsScreen() {
           )}
         </ScrollView>
 
-        <BottomNavigation activeTab="workouts" />
       </View>
     </SafeAreaView>
   );
