@@ -1,7 +1,13 @@
-import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  usePreventRemove,
+  useRouter,
+} from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import {
   Keyboard,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -92,10 +98,18 @@ export default function WorkoutDetailsScreen() {
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
   const [editDraft, setEditDraft] = useState<WorkoutEditDraft | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  const [openNotesExerciseIndex, setOpenNotesExerciseIndex] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [exerciseLoadError, setExerciseLoadError] = useState<string | null>(null);
+  const [isExitConfirmationVisible, setIsExitConfirmationVisible] = useState(false);
+  const pendingNavigationRepeat = useRef<(() => void) | null>(null);
+  const disableRemovalPrevention = usePreventRemove(isEditing, ({ repeat }) => {
+    pendingNavigationRepeat.current = repeat;
+    Keyboard.dismiss();
+    setIsExitConfirmationVisible(true);
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -114,6 +128,7 @@ export default function WorkoutDetailsScreen() {
             setSession(savedSession);
             setEditDraft(null);
             setIsEditing(false);
+            setOpenNotesExerciseIndex(null);
           }
         } catch (error) {
           if (isFocused) {
@@ -195,6 +210,31 @@ export default function WorkoutDetailsScreen() {
     );
   };
 
+  const requestDiscardChanges = () => {
+    Keyboard.dismiss();
+    pendingNavigationRepeat.current = null;
+    setIsExitConfirmationVisible(true);
+  };
+
+  const cancelDiscardChanges = () => {
+    pendingNavigationRepeat.current = null;
+    setIsExitConfirmationVisible(false);
+    Keyboard.dismiss();
+  };
+
+  const confirmDiscardChanges = () => {
+    if (isSaving) return;
+    const repeatNavigation = pendingNavigationRepeat.current;
+    pendingNavigationRepeat.current = null;
+    setIsExitConfirmationVisible(false);
+    setEditDraft(null);
+    setIsEditing(false);
+    setErrorMessage(null);
+    disableRemovalPrevention();
+
+    if (repeatNavigation) repeatNavigation();
+  };
+
   const handleSave = async () => {
     if (!session || !editDraft || !canSave || isSaving) return;
 
@@ -221,6 +261,7 @@ export default function WorkoutDetailsScreen() {
       setSession(updatedSession);
       setEditDraft(null);
       setIsEditing(false);
+      setOpenNotesExerciseIndex(null);
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : 'Treenin muutoksia ei voitu tallentaa.',
@@ -297,48 +338,16 @@ export default function WorkoutDetailsScreen() {
             <Text style={styles.subtitle}>{formatWorkoutDate(session.completedAt)}</Text>
           </View>
 
-          {isEditing ? (
-            <View style={styles.actions}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={isSaving}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setEditDraft(null);
-                  setIsEditing(false);
-                  setErrorMessage(null);
-                }}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  isSaving && styles.disabledButton,
-                  pressed && styles.pressed,
-                ]}>
-                <Text style={styles.secondaryButtonText}>Peruuta</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !canSave || isSaving }}
-                disabled={!canSave || isSaving}
-                onPress={() => void handleSave()}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  (!canSave || isSaving) && styles.disabledButton,
-                  pressed && styles.pressed,
-                ]}>
-                <Text style={styles.primaryButtonText}>
-                  {isSaving ? 'Tallennetaan…' : 'Tallenna muutokset'}
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
+          {!isEditing && (
             <Pressable
               accessibilityRole="button"
               onPress={() => {
                 setEditDraft(createEditDraft(session));
+                setOpenNotesExerciseIndex(null);
                 setIsEditing(true);
               }}
-              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-              <Text style={styles.primaryButtonText}>Muokkaa tuloksia</Text>
+              style={({ pressed }) => [styles.editResultsButton, pressed && styles.pressed]}>
+              <Text style={styles.editResultsButtonText}>Muokkaa tuloksia</Text>
             </Pressable>
           )}
 
@@ -360,10 +369,36 @@ export default function WorkoutDetailsScreen() {
 
           {displayedExercises.map((exercise, exerciseIndex) => {
             const exerciseName = getExerciseName(exercise.exerciseId, exercise.exerciseName);
+            const displayedSets = exercise.sets
+              .map((set, setIndex) => ({ set, setIndex }))
+              .filter(({ set }) => isEditing || set.completed);
             return (
                 <View key={`${exercise.exerciseId}-${exerciseIndex}`} style={styles.exerciseCard}>
-                  <Text style={styles.exerciseTitle}>{exerciseName}</Text>
-                  {isEditing ? (
+                  <View style={styles.exerciseHeader}>
+                    <Text style={styles.exerciseTitle}>{exerciseName}</Text>
+                    {(isEditing || exercise.notes) ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${exerciseName}: ${openNotesExerciseIndex === exerciseIndex ? 'Piilota muistiinpano' : 'Näytä muistiinpano'}`}
+                        accessibilityState={{
+                          expanded: openNotesExerciseIndex === exerciseIndex,
+                        }}
+                        onPress={() =>
+                          setOpenNotesExerciseIndex((current) =>
+                            current === exerciseIndex ? null : exerciseIndex,
+                          )
+                        }
+                        style={({ pressed }) => [
+                          styles.noteToggleButton,
+                          pressed && styles.pressed,
+                        ]}>
+                        <View style={styles.infoIcon}>
+                          <Text style={styles.infoIconText}>i</Text>
+                        </View>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {isEditing && openNotesExerciseIndex === exerciseIndex ? (
                     <>
                       <Text style={styles.fieldLabel}>Liikekohtainen muistiinpano</Text>
                       <TextInput
@@ -379,7 +414,9 @@ export default function WorkoutDetailsScreen() {
                         value={exercise.notes ?? ''}
                       />
                     </>
-                  ) : exercise.notes ? (
+                  ) : !isEditing &&
+                    exercise.notes &&
+                    openNotesExerciseIndex === exerciseIndex ? (
                     <View style={styles.savedNote}>
                       <Text style={styles.fieldLabel}>Muistiinpano</Text>
                       <Text style={styles.noteText}>{exercise.notes}</Text>
@@ -395,7 +432,7 @@ export default function WorkoutDetailsScreen() {
                     </View>
                   ) : null}
 
-                  {exercise.sets.map((set, setIndex) => (
+                  {displayedSets.map(({ set, setIndex }) => (
                     <View key={`${exercise.exerciseId}-${setIndex}`} style={styles.setRow}>
                       <Text style={styles.setNumber}>Sarja {setIndex + 1}</Text>
                       {isEditing ? (
@@ -485,7 +522,81 @@ export default function WorkoutDetailsScreen() {
               nollaa suurempi tai tyhjä.
             </Text>
           )}
+
+          {isEditing && (
+            <View style={styles.actions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSaving}
+                onPress={requestDiscardChanges}
+                style={({ pressed }) => [
+                  styles.secondaryButton,
+                  isSaving && styles.disabledButton,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.secondaryButtonText}>Peruuta</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canSave || isSaving }}
+                disabled={!canSave || isSaving}
+                onPress={() => void handleSave()}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  (!canSave || isSaving) && styles.disabledButton,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.primaryButtonText}>
+                  {isSaving ? 'Tallennetaan…' : 'Tallenna muutokset'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </ScrollView>
+
+        <Modal
+          animationType="fade"
+          onRequestClose={cancelDiscardChanges}
+          statusBarTranslucent
+          transparent
+          visible={isExitConfirmationVisible}>
+          <View style={styles.confirmationOverlay}>
+            <Pressable
+              accessibilityLabel="Sulje vahvistus"
+              accessibilityRole="button"
+              onPress={cancelDiscardChanges}
+              style={StyleSheet.absoluteFill}
+            />
+            <View accessibilityViewIsModal style={styles.confirmationCard}>
+              <Text style={styles.confirmationTitle}>Poistutaanko tallentamatta?</Text>
+              <Text style={styles.confirmationDescription}>
+                Tallentamattomat muutokset katoavat. Haluatko varmasti poistua?
+              </Text>
+              <View style={styles.confirmationActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={cancelDiscardChanges}
+                  style={({ pressed }) => [
+                    styles.confirmationSecondaryButton,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={styles.confirmationSecondaryText}>Jatka muokkausta</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isSaving}
+                  onPress={confirmDiscardChanges}
+                  style={({ pressed }) => [
+                    styles.confirmationExitButton,
+                    isSaving && styles.disabledButton,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={styles.confirmationExitText}>Poistu tallentamatta</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     </SafeAreaView>
   );
@@ -573,6 +684,20 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     textAlign: 'center',
   },
+  editResultsButton: {
+    alignSelf: 'flex-start',
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 15,
+    borderRadius: 13,
+    backgroundColor: colors.pink,
+  },
+  editResultsButtonText: {
+    color: '#1A0B11',
+    fontSize: 12,
+    fontWeight: '800',
+  },
   secondaryButton: {
     minHeight: 48,
     flex: 1,
@@ -620,6 +745,36 @@ const styles = StyleSheet.create({
   exerciseTitle: {
     color: colors.text,
     fontSize: 16,
+    fontWeight: '800',
+  },
+  exerciseHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  noteToggleButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
+  },
+  infoIcon: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.pink,
+  },
+  infoIconText: {
+    color: colors.pink,
+    fontSize: 13,
     fontWeight: '800',
   },
   fieldLabel: {
@@ -734,5 +889,69 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.75,
+  },
+  confirmationOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.68)',
+  },
+  confirmationCard: {
+    width: '100%',
+    maxWidth: 420,
+    gap: 13,
+    padding: 22,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  confirmationTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  confirmationDescription: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  confirmationActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  confirmationSecondaryButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  confirmationSecondaryText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  confirmationExitButton: {
+    minHeight: 46,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: '#5B1D32',
+  },
+  confirmationExitText: {
+    color: '#FFDCE6',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
   },
 });
