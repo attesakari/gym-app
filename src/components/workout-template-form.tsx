@@ -20,6 +20,7 @@ import {
   archiveCustomExercise,
   addCustomExercise,
   EXERCISE_OPTIONS,
+  getCachedCustomExercises,
   getCachedExerciseOptionsByMuscleGroup,
   loadCustomExercises,
   MUSCLE_GROUPS,
@@ -124,7 +125,9 @@ export function WorkoutTemplateForm({
   const [renderedExerciseCount, setRenderedExerciseCount] = useState(() =>
     Math.min(2, initialTemplate?.exerciseIds.length ?? 0),
   );
-  const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
+  const [customExercises, setCustomExercises] = useState<ExerciseOption[]>(
+    () => getCachedCustomExercises() ?? [],
+  );
   const [initialMuscleGroup] = useState(() => getDominantMuscleGroup(initialTemplate));
   const [selectedMuscleGroup, setSelectedMuscleGroup] = useState(initialMuscleGroup);
   const hasUserSelectedMuscleGroup = useRef(false);
@@ -133,7 +136,9 @@ export function WorkoutTemplateForm({
     () => new Map([...EXERCISE_OPTIONS, ...customExercises].map((exercise) => [exercise.id, exercise])),
     [customExercises],
   );
-  const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
+  const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(
+    () => getCachedCustomExercises() === null,
+  );
   const [isAddingCustomExercise, setIsAddingCustomExercise] = useState(false);
   const [customExerciseName, setCustomExerciseName] = useState('');
   const [isSavingCustomExercise, setIsSavingCustomExercise] = useState(false);
@@ -185,6 +190,12 @@ export function WorkoutTemplateForm({
 
   useEffect(() => {
     let isMounted = true;
+    if (getCachedCustomExercises() !== null) {
+      return () => {
+        isMounted = false;
+      };
+    }
+
     loadCustomExercises()
       .then((savedExercises) => {
         if (isMounted) {

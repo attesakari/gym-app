@@ -24,27 +24,9 @@ export default function WorkoutTemplateEditorScreen() {
   const templateId = Array.isArray(params.templateId) ? params.templateId[0] : params.templateId;
   const [pendingTemplate] = useState(() => getPendingWorkoutTemplate(templateId));
   const [template, setTemplate] = useState<WorkoutTemplate | null>(pendingTemplate);
-  const [isFormReady, setIsFormReady] = useState(false);
   const [isLoading, setIsLoading] = useState(pendingTemplate === null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-
-  useEffect(() => {
-    if (!template) {
-      setIsFormReady(false);
-      return;
-    }
-
-    // Let the navigation transition paint before mounting the heavier sortable form.
-    let secondFrame: number | undefined;
-    const firstFrame = requestAnimationFrame(() => {
-      secondFrame = requestAnimationFrame(() => setIsFormReady(true));
-    });
-    return () => {
-      cancelAnimationFrame(firstFrame);
-      if (secondFrame !== undefined) cancelAnimationFrame(secondFrame);
-    };
-  }, [template]);
 
   useEffect(() => {
     if (pendingTemplate) {
@@ -93,7 +75,7 @@ export default function WorkoutTemplateEditorScreen() {
     router.back();
   };
 
-  if (template && isFormReady) {
+  if (template) {
     return (
       <WorkoutTemplateForm
         defaultName={template.name}
@@ -107,23 +89,8 @@ export default function WorkoutTemplateEditorScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.content}>
-        {isLoading || template ? (
-          <View accessibilityLabel="Treenipohjaa ladataan" accessibilityRole="progressbar" style={styles.skeleton}>
-            <View style={styles.skeletonBack} />
-            <View style={styles.skeletonEyebrow} />
-            <View style={styles.skeletonTitle} />
-            <View style={styles.skeletonLabel} />
-            <View style={styles.skeletonInput} />
-            <View style={styles.skeletonLabel} />
-            <View style={styles.skeletonChips}>
-              <View style={styles.skeletonChip} />
-              <View style={styles.skeletonChip} />
-              <View style={styles.skeletonChip} />
-            </View>
-            <View style={styles.skeletonExercise} />
-            <View style={styles.skeletonExercise} />
-            <Text style={styles.message}>Avataan treenipohjaa…</Text>
-          </View>
+        {isLoading ? (
+          <Text style={styles.message}>Avataan treenipohjaa…</Text>
         ) : (
           <>
             <Text accessibilityRole="alert" style={styles.error}>
@@ -168,64 +135,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 14,
     marginTop: 8,
-  },
-  skeleton: {
-    width: '100%',
-    maxWidth: 560,
-    alignItems: 'stretch',
-    gap: 14,
-  },
-  skeletonBack: {
-    width: 84,
-    height: 18,
-    borderRadius: 8,
-    backgroundColor: '#24242D',
-    marginBottom: 8,
-  },
-  skeletonEyebrow: {
-    width: 112,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#24242D',
-  },
-  skeletonTitle: {
-    width: '72%',
-    height: 26,
-    borderRadius: 8,
-    backgroundColor: '#24242D',
-    marginBottom: 12,
-  },
-  skeletonLabel: {
-    width: 92,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#24242D',
-  },
-  skeletonInput: {
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: '#17171F',
-    borderWidth: 1,
-    borderColor: '#292933',
-    marginBottom: 10,
-  },
-  skeletonChips: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 4,
-  },
-  skeletonChip: {
-    width: 74,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#24242D',
-  },
-  skeletonExercise: {
-    height: 54,
-    borderRadius: 14,
-    backgroundColor: '#17171F',
-    borderWidth: 1,
-    borderColor: '#292933',
   },
   error: {
     color: '#FF8FAF',

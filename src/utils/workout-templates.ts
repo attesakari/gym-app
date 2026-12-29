@@ -223,6 +223,10 @@ export function loadCustomExercises(): Promise<ExerciseOption[]> {
   return customExercisesLoadPromise.then((exercises) => [...exercises]);
 }
 
+export function getCachedCustomExercises(): ExerciseOption[] | null {
+  return cachedCustomExercises === null ? null : [...cachedCustomExercises];
+}
+
 export async function preloadExerciseCatalog(): Promise<void> {
   await loadCustomExercises();
 }
