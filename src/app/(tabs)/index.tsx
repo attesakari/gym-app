@@ -16,6 +16,7 @@ import {
   type WorkoutTemplate,
 } from '@/utils/workout-templates';
 import { loadWorkoutSessions, type WorkoutSessionRecord } from '@/utils/workout-sessions';
+import { setPendingWorkoutTemplate } from '@/utils/workout-template-navigation';
 
 function getNextDefaultTemplateName(templates: WorkoutTemplate[]) {
   const existingNames = new Set(templates.map((template) => template.name.trim().toLowerCase()));
@@ -54,8 +55,8 @@ export default function HomeScreen() {
     null,
   );
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
-  const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
   const [isSavingFavoriteTemplate, setIsSavingFavoriteTemplate] = useState(false);
+  const [expandedTemplateId, setExpandedTemplateId] = useState<string | null>(null);
 
   const refreshLatestSession = useCallback(async () => {
     setIsLoadingLatestSession(true);
@@ -80,41 +81,6 @@ export default function HomeScreen() {
 
   useEffect(() => {
     let isMounted = true;
-    Promise.allSettled([loadWorkoutTemplates(), loadFavoriteTemplateIds()])
-      .then(([templatesResult, favoritesResult]) => {
-        if (!isMounted) return;
-
-        if (templatesResult.status === 'fulfilled') {
-          setTemplates(templatesResult.value);
-        } else {
-          setStorageError(
-            templatesResult.reason instanceof Error
-              ? templatesResult.reason.message
-              : 'Treenipohjia ei voitu ladata.',
-          );
-        }
-
-        if (favoritesResult.status === 'fulfilled') {
-          setFavoriteTemplateIds(favoritesResult.value);
-        } else {
-          setFavoriteTemplateLoadError(
-            favoritesResult.reason instanceof Error
-              ? favoritesResult.reason.message
-              : 'Suosikkitreenipohjia ei voitu ladata.',
-          );
-        }
-      })
-      .finally(() => {
-        if (isMounted) setIsLoadingTemplates(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let isMounted = true;
     loadCustomExercises()
       .then((savedExercises) => {
         if (isMounted) setCustomExercises(savedExercises);
@@ -135,36 +101,55 @@ export default function HomeScreen() {
     };
   }, []);
 
-  const refreshTemplates = useCallback(async () => {
+  const reloadTemplateData = useCallback(
+    async (isFocused: () => boolean = () => true) => {
+      setStorageError(null);
+      setFavoriteTemplateLoadError(null);
+      const [templatesResult, favoritesResult] = await Promise.allSettled([
+        loadWorkoutTemplates(),
+        loadFavoriteTemplateIds(),
+      ]);
+
+      if (isFocused()) {
+        if (templatesResult.status === 'fulfilled') {
+          setTemplates(templatesResult.value);
+        } else {
+          setStorageError(
+            templatesResult.reason instanceof Error
+              ? templatesResult.reason.message
+              : 'Treenipohjia ei voitu ladata.',
+          );
+        }
+
+        if (favoritesResult.status === 'fulfilled') {
+          setFavoriteTemplateIds(favoritesResult.value);
+        } else {
+          setFavoriteTemplateLoadError(
+            favoritesResult.reason instanceof Error
+              ? favoritesResult.reason.message
+              : 'Suosikkitreenipohjia ei voitu ladata.',
+          );
+        }
+        setIsLoadingTemplates(false);
+      }
+    },
+    [],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      let isFocused = true;
+      void reloadTemplateData(() => isFocused);
+      return () => {
+        isFocused = false;
+      };
+    }, [reloadTemplateData]),
+  );
+
+  const refreshTemplates = () => {
     setIsLoadingTemplates(true);
-    setStorageError(null);
-    setFavoriteTemplateLoadError(null);
-    const [templatesResult, favoritesResult] = await Promise.allSettled([
-      loadWorkoutTemplates(),
-      loadFavoriteTemplateIds(),
-    ]);
-
-    if (templatesResult.status === 'fulfilled') {
-      setTemplates(templatesResult.value);
-    } else {
-      setStorageError(
-        templatesResult.reason instanceof Error
-          ? templatesResult.reason.message
-          : 'Treenipohjia ei voitu ladata.',
-      );
-    }
-
-    if (favoritesResult.status === 'fulfilled') {
-      setFavoriteTemplateIds(favoritesResult.value);
-    } else {
-      setFavoriteTemplateLoadError(
-        favoritesResult.reason instanceof Error
-          ? favoritesResult.reason.message
-          : 'Suosikkitreenipohjia ei voitu ladata.',
-      );
-    }
-    setIsLoadingTemplates(false);
-  }, []);
+    void reloadTemplateData();
+  };
 
   const toggleFavoriteTemplate = async (templateId: string) => {
     if (isSavingFavoriteTemplate || favoriteTemplateLoadError) return;
@@ -220,19 +205,16 @@ export default function HomeScreen() {
     await saveWorkoutTemplates(updatedTemplates);
     setTemplates(updatedTemplates);
     setIsCreatingTemplate(false);
-    setEditingTemplate(null);
   };
 
   const cancelTemplateForm = () => {
     setIsCreatingTemplate(false);
-    setEditingTemplate(null);
   };
 
-  if (isCreatingTemplate || editingTemplate) {
+  if (isCreatingTemplate) {
     return (
       <WorkoutTemplateForm
         defaultName={getNextDefaultTemplateName(templates)}
-        initialTemplate={editingTemplate ?? undefined}
         onCancel={cancelTemplateForm}
         onSave={handleSaveTemplate}
       />
@@ -311,70 +293,69 @@ export default function HomeScreen() {
             </View>
           ) : (
             orderedTemplates.map((template) => {
-              const exerciseSummary = template.exerciseIds
-                .map((id) => allExercises.find((exercise) => exercise.id === id)?.name ?? id)
-                .slice(0, 2)
-                .join(' · ');
+              const isExpanded = expandedTemplateId === template.id;
+              const visibleExerciseIds = isExpanded
+                ? template.exerciseIds
+                : template.exerciseIds.slice(0, 3);
               const startWorkout = () =>
                 router.push({
                   pathname: '/workout-session',
                   params: { templateId: template.id },
                 });
+              const editTemplate = () => {
+                setPendingWorkoutTemplate(template);
+                router.push({
+                  pathname: '/workout-template-editor',
+                  params: { templateId: template.id },
+                });
+              };
 
               return (
-                <View key={template.id} style={styles.workoutCard}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      favoriteTemplateSet.has(template.id)
-                        ? `Poista ${template.name} suosikeista`
-                        : `Lisää ${template.name} suosikiksi`
-                    }
-                    accessibilityState={{
-                      selected: favoriteTemplateSet.has(template.id),
-                      disabled: isSavingFavoriteTemplate || favoriteTemplateLoadError !== null,
-                    }}
-                    disabled={isSavingFavoriteTemplate || favoriteTemplateLoadError !== null}
-                    onPress={() => void toggleFavoriteTemplate(template.id)}
-                    style={({ pressed }) => [
-                      styles.workoutFavoriteButton,
-                      (isSavingFavoriteTemplate || favoriteTemplateLoadError !== null) &&
-                        styles.workoutFavoriteButtonDisabled,
-                      pressed && styles.buttonPressed,
-                    ]}>
-                    <Text
-                      style={[
-                        styles.workoutFavoriteIcon,
-                        favoriteTemplateSet.has(template.id) && styles.workoutFavoriteIconSelected,
+                <View key={template.id} style={styles.templateCard}>
+                  <View style={styles.templateCardHeader}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        favoriteTemplateSet.has(template.id)
+                          ? `Poista ${template.name} suosikeista`
+                          : `Lisää ${template.name} suosikiksi`
+                      }
+                      accessibilityState={{
+                        selected: favoriteTemplateSet.has(template.id),
+                        disabled: isSavingFavoriteTemplate || favoriteTemplateLoadError !== null,
+                      }}
+                      disabled={isSavingFavoriteTemplate || favoriteTemplateLoadError !== null}
+                      onPress={() => void toggleFavoriteTemplate(template.id)}
+                      style={({ pressed }) => [
+                        styles.workoutFavoriteButton,
+                        (isSavingFavoriteTemplate || favoriteTemplateLoadError !== null) &&
+                          styles.workoutFavoriteButtonDisabled,
+                        pressed && styles.buttonPressed,
                       ]}>
-                      {favoriteTemplateSet.has(template.id) ? '★' : '☆'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
-                    onPress={startWorkout}
-                    style={({ pressed }) => [
-                      styles.templateStartArea,
-                      pressed && styles.buttonPressed,
-                    ]}>
-                    <View style={styles.workoutDetails}>
-                      <Text style={styles.workoutTitle}>{template.name}</Text>
-                      <Text style={styles.workoutSubtitle}>
-                        {template.exerciseIds.length} liikettä · {exerciseSummary}
+                      <Text
+                        style={[
+                          styles.workoutFavoriteIcon,
+                          favoriteTemplateSet.has(template.id) &&
+                            styles.workoutFavoriteIconSelected,
+                        ]}>
+                        {favoriteTemplateSet.has(template.id) ? '★' : '☆'}
                       </Text>
-                    </View>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Muokkaa treenipohjaa ${template.name}`}
-                    onPress={() => setEditingTemplate(template)}
-                    style={({ pressed }) => [
-                      styles.editTemplateButton,
-                      pressed && styles.buttonPressed,
-                    ]}>
-                    <Text style={styles.editTemplateIcon}>✎</Text>
-                  </Pressable>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Muokkaa treenipohjaa ${template.name}`}
+                      onPress={editTemplate}
+                      style={({ pressed }) => [
+                        styles.templateTitleButton,
+                        pressed && styles.buttonPressed,
+                      ]}>
+                      <Text numberOfLines={1} style={styles.workoutTitle}>
+                        {template.name}
+                      </Text>
+                      <Text style={styles.workoutSubtitle}>
+                        {template.exerciseIds.length} liikettä
+                      </Text>
+                    </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Aloita treeni pohjasta ${template.name}`}
@@ -386,6 +367,57 @@ export default function HomeScreen() {
                       <Text style={styles.startWorkoutText}>Aloita</Text>
                       <Text style={styles.startWorkoutArrow}>›</Text>
                     </Pressable>
+                  </View>
+
+                  <View style={styles.templateExerciseSection}>
+                    <Text style={styles.templateExerciseLabel}>LIIKKEET</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Muokkaa treenipohjan ${template.name} liikkeitä`}
+                      onPress={editTemplate}
+                      style={({ pressed }) => [
+                        styles.templateExerciseList,
+                        pressed && styles.buttonPressed,
+                      ]}>
+                      {visibleExerciseIds.map((exerciseId) => (
+                        <View key={exerciseId} style={styles.templateExerciseRow}>
+                          <View style={styles.templateExerciseDot} />
+                          <Text numberOfLines={1} style={styles.templateExerciseName}>
+                            {allExercises.find((exercise) => exercise.id === exerciseId)?.name ??
+                              exerciseId}
+                          </Text>
+                        </View>
+                      ))}
+                    </Pressable>
+                    {template.exerciseIds.length > 3 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          isExpanded
+                            ? `Piilota ${template.name} ylimääräiset liikkeet`
+                            : `Näytä kaikki ${template.exerciseIds.length} ${template.name} liikettä`
+                        }
+                        accessibilityState={{ expanded: isExpanded }}
+                        onPress={() =>
+                          setExpandedTemplateId((current) =>
+                            current === template.id ? null : template.id,
+                          )
+                        }
+                        style={({ pressed }) => [
+                          styles.templateExpandButton,
+                          pressed && styles.buttonPressed,
+                        ]}>
+                        <View
+                          style={[
+                            styles.templateExpandArrow,
+                            isExpanded && styles.templateExpandArrowUp,
+                          ]}>
+                          <View style={styles.templateExpandArrowLeft} />
+                          <View style={styles.templateExpandArrowRight} />
+                        </View>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
               );
             })
@@ -580,11 +612,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  templateStartArea: {
-    flex: 1,
-    minWidth: 0,
+  templateCard: {
+    gap: 12,
+    padding: 15,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  templateCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+  },
+  templateTitleButton: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   workoutFavoriteButton: {
     width: 44,
@@ -603,6 +647,96 @@ const styles = StyleSheet.create({
   },
   workoutFavoriteIconSelected: {
     color: colors.pink,
+  },
+  startWorkoutAction: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 11,
+    borderRadius: 12,
+    backgroundColor: colors.pink,
+  },
+  startWorkoutText: {
+    color: '#1A0B11',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  startWorkoutArrow: {
+    color: '#1A0B11',
+    fontSize: 19,
+    lineHeight: 20,
+    includeFontPadding: false,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+  },
+  templateExerciseSection: {
+    gap: 3,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 11,
+  },
+  templateExerciseLabel: {
+    marginBottom: 2,
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  templateExerciseList: {
+    gap: 1,
+  },
+  templateExerciseRow: {
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  templateExerciseDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.pink,
+  },
+  templateExerciseName: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 12,
+  },
+  templateExpandButton: {
+    width: 48,
+    height: 34,
+    alignSelf: 'center',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  templateExpandArrow: {
+    width: 18,
+    height: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  templateExpandArrowUp: {
+    transform: [{ rotate: '180deg' }],
+  },
+  templateExpandArrowLeft: {
+    position: 'absolute',
+    left: 2,
+    width: 10,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: colors.pink,
+    transform: [{ rotate: '45deg' }],
+  },
+  templateExpandArrowRight: {
+    position: 'absolute',
+    right: 2,
+    width: 10,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: colors.pink,
+    transform: [{ rotate: '-45deg' }],
   },
   workoutIcon: {
     width: 44,
@@ -634,45 +768,6 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 26,
     lineHeight: 26,
-    includeFontPadding: false,
-    textAlign: 'center',
-    textAlignVertical: 'center',
-  },
-  startWorkoutAction: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 4,
-  },
-  startWorkoutText: {
-    color: colors.pink,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  startWorkoutArrow: {
-    color: colors.pink,
-    fontSize: 21,
-    lineHeight: 22,
-    includeFontPadding: false,
-    textAlign: 'center',
-    textAlignVertical: 'center',
-  },
-  editTemplateButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceRaised,
-  },
-  editTemplateIcon: {
-    color: colors.pink,
-    fontSize: 20,
-    lineHeight: 24,
     includeFontPadding: false,
     textAlign: 'center',
     textAlignVertical: 'center',

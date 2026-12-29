@@ -52,6 +52,29 @@ export const EXERCISE_OPTIONS: ExerciseOption[] = [
   { id: 'cable-crunch', name: 'Vatsarutistus taljassa', muscleGroup: 'core' },
 ];
 
+function createExerciseOptionsByMuscleGroup(
+  customExercises: ExerciseOption[],
+): Map<MuscleGroupId, ExerciseOption[]> {
+  const optionsByGroup = new Map<MuscleGroupId, ExerciseOption[]>(
+    MUSCLE_GROUPS.map((group) => [
+      group.id,
+      EXERCISE_OPTIONS.filter((exercise) => exercise.muscleGroup === group.id),
+    ]),
+  );
+
+  for (const exercise of customExercises) {
+    if (exercise.archivedAt === undefined) {
+      optionsByGroup.get(exercise.muscleGroup)?.push(exercise);
+    }
+  }
+
+  return optionsByGroup;
+}
+
+let cachedCustomExercises: ExerciseOption[] | null = null;
+let customExercisesLoadPromise: Promise<ExerciseOption[]> | null = null;
+let cachedExerciseOptionsByGroup = createExerciseOptionsByMuscleGroup([]);
+
 export type WorkoutTemplate = {
   id: string;
   name: string;
@@ -161,7 +184,7 @@ function isExerciseOption(value: unknown): value is ExerciseOption {
   );
 }
 
-export async function loadCustomExercises(): Promise<ExerciseOption[]> {
+async function loadCustomExercisesFromStorage(): Promise<ExerciseOption[]> {
   const storedValue = await AsyncStorage.getItem(CUSTOM_EXERCISES_STORAGE_KEY);
   if (storedValue === null) return [];
 
@@ -177,6 +200,38 @@ export async function loadCustomExercises(): Promise<ExerciseOption[]> {
   }
 
   return parsedValue;
+}
+
+export function loadCustomExercises(): Promise<ExerciseOption[]> {
+  if (cachedCustomExercises !== null) {
+    return Promise.resolve([...cachedCustomExercises]);
+  }
+
+  if (customExercisesLoadPromise === null) {
+    customExercisesLoadPromise = loadCustomExercisesFromStorage()
+      .then((exercises) => {
+        cachedCustomExercises = exercises;
+        cachedExerciseOptionsByGroup = createExerciseOptionsByMuscleGroup(exercises);
+        return exercises;
+      })
+      .catch((error: unknown) => {
+        customExercisesLoadPromise = null;
+        throw error;
+      });
+  }
+
+  return customExercisesLoadPromise.then((exercises) => [...exercises]);
+}
+
+export async function preloadExerciseCatalog(): Promise<void> {
+  await loadCustomExercises();
+}
+
+export function getCachedExerciseOptionsByMuscleGroup(): ReadonlyMap<
+  MuscleGroupId,
+  readonly ExerciseOption[]
+> {
+  return cachedExerciseOptionsByGroup;
 }
 
 function isFavoriteId(value: unknown): value is string {
@@ -233,7 +288,11 @@ export function saveFavoriteTemplateIds(templateIds: string[]): Promise<void> {
 }
 
 async function saveCustomExercises(exercises: ExerciseOption[]): Promise<void> {
-  await AsyncStorage.setItem(CUSTOM_EXERCISES_STORAGE_KEY, JSON.stringify(exercises));
+  const updatedExercises = [...exercises];
+  await AsyncStorage.setItem(CUSTOM_EXERCISES_STORAGE_KEY, JSON.stringify(updatedExercises));
+  cachedCustomExercises = updatedExercises;
+  customExercisesLoadPromise = Promise.resolve(updatedExercises);
+  cachedExerciseOptionsByGroup = createExerciseOptionsByMuscleGroup(updatedExercises);
 }
 
 export async function addCustomExercise(

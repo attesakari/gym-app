@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler,
   Keyboard,
@@ -20,6 +20,7 @@ import {
   archiveCustomExercise,
   addCustomExercise,
   EXERCISE_OPTIONS,
+  getCachedExerciseOptionsByMuscleGroup,
   loadCustomExercises,
   MUSCLE_GROUPS,
   renameCustomExercise,
@@ -53,8 +54,12 @@ function createWorkoutTemplateId() {
 function getInitialPlannedExercises(template?: WorkoutTemplate): PlannedExerciseDraft[] {
   if (!template) return [];
 
+  const plansByExerciseId = new Map(
+    (template.exercisePlans ?? []).map((plan) => [plan.exerciseId, plan]),
+  );
+
   return template.exerciseIds.map((exerciseId) => {
-    const plan = template.exercisePlans?.find((item) => item.exerciseId === exerciseId);
+    const plan = plansByExerciseId.get(exerciseId);
     const sets = plan?.sets ?? [
       { reps: 8, weightKg: null },
       { reps: 8, weightKg: null },
@@ -70,6 +75,31 @@ function getInitialPlannedExercises(template?: WorkoutTemplate): PlannedExercise
       })),
     };
   });
+}
+
+function getDominantMuscleGroup(
+  template?: WorkoutTemplate,
+  customExercises: ExerciseOption[] = [],
+): MuscleGroupId {
+  const exercisesById = new Map(
+    [...EXERCISE_OPTIONS, ...customExercises].map((exercise) => [exercise.id, exercise]),
+  );
+  const exerciseCounts = new Map<MuscleGroupId, number>();
+
+  for (const exerciseId of template?.exerciseIds ?? []) {
+    const exercise = exercisesById.get(exerciseId);
+    if (exercise) {
+      exerciseCounts.set(exercise.muscleGroup, (exerciseCounts.get(exercise.muscleGroup) ?? 0) + 1);
+    }
+  }
+
+  let dominantGroup: MuscleGroupId = MUSCLE_GROUPS[0].id;
+  for (const group of MUSCLE_GROUPS) {
+    if ((exerciseCounts.get(group.id) ?? 0) > (exerciseCounts.get(dominantGroup) ?? 0)) {
+      dominantGroup = group.id;
+    }
+  }
+  return dominantGroup;
 }
 
 type WorkoutTemplateFormProps = {
@@ -91,8 +121,18 @@ export function WorkoutTemplateForm({
   const [plannedExercises, setPlannedExercises] = useState<PlannedExerciseDraft[]>(() =>
     getInitialPlannedExercises(initialTemplate),
   );
+  const [renderedExerciseCount, setRenderedExerciseCount] = useState(() =>
+    Math.min(2, initialTemplate?.exerciseIds.length ?? 0),
+  );
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
-  const [selectedMuscleGroup, setSelectedMuscleGroup] = useState<MuscleGroupId>('chest');
+  const [initialMuscleGroup] = useState(() => getDominantMuscleGroup(initialTemplate));
+  const [selectedMuscleGroup, setSelectedMuscleGroup] = useState(initialMuscleGroup);
+  const hasUserSelectedMuscleGroup = useRef(false);
+  const exerciseOptionsByGroup = getCachedExerciseOptionsByMuscleGroup();
+  const exercisesById = useMemo(
+    () => new Map([...EXERCISE_OPTIONS, ...customExercises].map((exercise) => [exercise.id, exercise])),
+    [customExercises],
+  );
   const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
   const [isAddingCustomExercise, setIsAddingCustomExercise] = useState(false);
   const [customExerciseName, setCustomExerciseName] = useState('');
@@ -109,13 +149,8 @@ export function WorkoutTemplateForm({
     0,
     Math.min(windowWidth, FORM_MAX_WIDTH) - FORM_CONTENT_HORIZONTAL_PADDING * 2,
   );
-  const currentExercises = [
-    ...EXERCISE_OPTIONS.filter((exercise) => exercise.muscleGroup === selectedMuscleGroup),
-    ...customExercises.filter(
-      (exercise) =>
-        exercise.muscleGroup === selectedMuscleGroup && exercise.archivedAt === undefined,
-    ),
-  ];
+  const isExerciseListReady = renderedExerciseCount >= plannedExercises.length;
+  const currentExercises = exerciseOptionsByGroup.get(selectedMuscleGroup) ?? [];
   const selectedExerciseIds = plannedExercises.map((exercise) => exercise.exerciseId);
   const arePlannedSetsValid =
     plannedExercises.length > 0 &&
@@ -137,7 +172,7 @@ export function WorkoutTemplateForm({
     if (isSaving) return;
     Keyboard.dismiss();
     setConfirmation('exit');
-  }, [isSaving]);
+  }, [isSaving, setConfirmation]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -152,7 +187,11 @@ export function WorkoutTemplateForm({
     let isMounted = true;
     loadCustomExercises()
       .then((savedExercises) => {
-        if (isMounted) setCustomExercises(savedExercises);
+        if (isMounted) {
+          setCustomExercises(savedExercises);
+          const dominantGroup = getDominantMuscleGroup(initialTemplate, savedExercises);
+          if (!hasUserSelectedMuscleGroup.current) setSelectedMuscleGroup(dominantGroup);
+        }
       })
       .catch((error: unknown) => {
         if (isMounted) {
@@ -168,7 +207,28 @@ export function WorkoutTemplateForm({
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [initialMuscleGroup, initialTemplate]);
+
+  useEffect(() => {
+    if (renderedExerciseCount >= plannedExercises.length) return;
+
+    let idleCallback: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      idleCallback = requestIdleCallback(
+        () => {
+          setRenderedExerciseCount((current) =>
+            Math.min(current + 8, plannedExercises.length),
+          );
+        },
+        { timeout: 500 },
+      );
+    });
+
+    return () => {
+      cancelAnimationFrame(frame);
+      if (idleCallback !== undefined) cancelIdleCallback(idleCallback);
+    };
+  }, [plannedExercises.length, renderedExerciseCount]);
 
   const toggleExercise = (exerciseId: string) => {
     setPlannedExercises((selected) =>
@@ -282,6 +342,12 @@ export function WorkoutTemplateForm({
     customExercises,
     isLoadingCustomExercises,
     isSavingCustomExercise,
+    setCustomExerciseError,
+    setCustomExerciseName,
+    setCustomExercises,
+    setIsAddingCustomExercise,
+    setIsSavingCustomExercise,
+    setPlannedExercises,
     selectedMuscleGroup,
   ]);
 
@@ -468,6 +534,7 @@ export function WorkoutTemplateForm({
                     accessibilityState={{ selected: isSelected }}
                     key={group.id}
                     onPress={() => {
+                      hasUserSelectedMuscleGroup.current = true;
                       setSelectedMuscleGroup(group.id);
                       setIsAddingCustomExercise(false);
                       setCustomExerciseName('');
@@ -670,13 +737,18 @@ export function WorkoutTemplateForm({
                 <Text style={styles.fieldLabel}>Sarjat ja painot</Text>
                 <Text style={styles.selectionCount}>{plannedExercises.length} liikettä</Text>
               </View>
-              <Text style={styles.dragHint}>Pidä kiinni kahvasta ja vedä liike uuteen kohtaan.</Text>
+              <Text style={styles.dragHint}>
+                {isExerciseListReady
+                  ? 'Pidä kiinni kahvasta ja vedä liike uuteen kohtaan.'
+                  : 'Valmistellaan liikejärjestystä…'}
+              </Text>
               <Sortable.Flex
                 customHandle
                 flexDirection="column"
                 flexWrap="nowrap"
                 width={plannedExercisesWidth || 'fill'}
                 gap={12}
+                sortEnabled={isExerciseListReady}
                 scrollableRef={scrollRef}
                 dragActivationDelay={180}
                 activeItemScale={1.02}
@@ -684,10 +756,8 @@ export function WorkoutTemplateForm({
                 onDragEnd={({ order }) =>
                   setPlannedExercises((current) => order(current))
                 }>
-                {plannedExercises.map((exercisePlan) => {
-                  const exercise = [...EXERCISE_OPTIONS, ...customExercises].find(
-                    (option) => option.id === exercisePlan.exerciseId,
-                  );
+                {plannedExercises.slice(0, renderedExerciseCount).map((exercisePlan) => {
+                  const exercise = exercisesById.get(exercisePlan.exerciseId);
                   return (
                     <View
                       key={exercisePlan.exerciseId}
