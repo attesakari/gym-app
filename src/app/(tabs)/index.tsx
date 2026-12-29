@@ -15,7 +15,12 @@ import {
   type ExerciseOption,
   type WorkoutTemplate,
 } from '@/utils/workout-templates';
-import { loadWorkoutSessions, type WorkoutSessionRecord } from '@/utils/workout-sessions';
+import {
+  loadWorkoutSessionDrafts,
+  loadWorkoutSessions,
+  type WorkoutSessionDraft,
+  type WorkoutSessionRecord,
+} from '@/utils/workout-sessions';
 import { setPendingWorkoutTemplate } from '@/utils/workout-template-navigation';
 
 function getNextDefaultTemplateName(templates: WorkoutTemplate[]) {
@@ -42,6 +47,8 @@ export default function HomeScreen() {
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
   const [favoriteTemplateIds, setFavoriteTemplateIds] = useState<string[]>([]);
   const [latestSession, setLatestSession] = useState<WorkoutSessionRecord | null>(null);
+  const [activeWorkoutDrafts, setActiveWorkoutDrafts] = useState<WorkoutSessionDraft[]>([]);
+  const [draftLoadError, setDraftLoadError] = useState<string | null>(null);
   const [customExercises, setCustomExercises] = useState<ExerciseOption[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
   const [isLoadingCustomExercises, setIsLoadingCustomExercises] = useState(true);
@@ -73,10 +80,27 @@ export default function HomeScreen() {
     }
   }, []);
 
+  const refreshActiveWorkoutDrafts = useCallback(async () => {
+    setDraftLoadError(null);
+    try {
+      setActiveWorkoutDrafts(await loadWorkoutSessionDrafts());
+    } catch (error) {
+      setDraftLoadError(
+        error instanceof Error ? error.message : 'Kesken olevia treenejä ei voitu ladata.',
+      );
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       void refreshLatestSession();
     }, [refreshLatestSession]),
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshActiveWorkoutDrafts();
+    }, [refreshActiveWorkoutDrafts]),
   );
 
   useEffect(() => {
@@ -239,6 +263,47 @@ export default function HomeScreen() {
             <Text style={styles.greetingTitle}>Let&apos;s go luteet</Text>
             <Text style={styles.greetingSubtitle}>Paras treeni on tehty treeni</Text>
           </View>
+
+          {draftLoadError ? (
+            <View style={styles.emptyTemplatesCard}>
+              <Text accessibilityRole="alert" style={styles.emptyTemplateDescription}>
+                {draftLoadError}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void refreshActiveWorkoutDrafts()}
+                style={({ pressed }) => pressed && styles.buttonPressed}>
+                <Text style={styles.retryText}>Yritä uudelleen</Text>
+              </Pressable>
+            </View>
+          ) : activeWorkoutDrafts.length > 0 ? (
+            <View style={styles.activeDraftSection}>
+              <Text style={styles.activeDraftHeading}>KESKEN OLEVAT TREENIT</Text>
+              {activeWorkoutDrafts.map((draft) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Jatka treeniä ${draft.templateName}`}
+                  key={draft.sessionId}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/workout-session',
+                      params: { templateId: draft.templateId },
+                    })
+                  }
+                  style={({ pressed }) => [styles.activeDraftCard, pressed && styles.buttonPressed]}>
+                  <View style={styles.activeDraftDetails}>
+                    <Text numberOfLines={1} style={styles.activeDraftTitle}>
+                      {draft.templateName}
+                    </Text>
+                    <Text style={styles.activeDraftSubtitle}>
+                      {draft.exercises.length} liikettä · aloitettu {formatWorkoutDate(draft.startedAt)}
+                    </Text>
+                  </View>
+                  <Text style={styles.activeDraftAction}>Jatka ›</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.sectionHeading}>
             <Text style={styles.sectionTitle}>Treenipohjat</Text>
@@ -542,6 +607,46 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 15,
     lineHeight: 21,
+  },
+  activeDraftSection: {
+    gap: 8,
+  },
+  activeDraftHeading: {
+    color: colors.pink,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
+  activeDraftCard: {
+    minHeight: 72,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.pink,
+    backgroundColor: colors.pinkTint,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  activeDraftDetails: {
+    flex: 1,
+    gap: 4,
+  },
+  activeDraftTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  activeDraftSubtitle: {
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  activeDraftAction: {
+    color: colors.pink,
+    fontSize: 13,
+    fontWeight: '800',
   },
   sectionHeading: {
     flexDirection: 'row',

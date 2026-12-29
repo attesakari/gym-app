@@ -1,6 +1,7 @@
 import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Keyboard,
   Modal,
   Pressable,
@@ -29,8 +30,12 @@ import {
   type WorkoutTemplate,
 } from '@/utils/workout-templates';
 import {
+  clearWorkoutSessionDraft,
+  loadWorkoutSessionDraft,
   loadWorkoutSessions,
   saveWorkoutSession,
+  saveWorkoutSessionDraft,
+  type WorkoutSessionDraft,
   type WorkoutSessionRecord,
 } from '@/utils/workout-sessions';
 
@@ -118,6 +123,8 @@ export default function WorkoutSessionScreen() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [draftSaveError, setDraftSaveError] = useState<string | null>(null);
   const [isShowingExercisePicker, setIsShowingExercisePicker] = useState(false);
   const [shouldPreventRemove, setShouldPreventRemove] = useState(true);
   const [dialog, setDialog] = useState<SessionDialog | null>(null);
@@ -152,6 +159,23 @@ export default function WorkoutSessionScreen() {
   );
   const canFinish =
     !isLoading && !isSaving && exercises.length > 0 && hasCompletedSets && areSetsValid;
+  const activeDraft = useMemo<WorkoutSessionDraft | null>(() => {
+    if (!template || !sessionId || !startedAt) return null;
+
+    return {
+      sessionId,
+      templateId: template.id,
+      templateName: template.name,
+      startedAt,
+      exercises: exercises.map((exercise) => ({
+        exerciseId: exercise.exerciseId,
+        notes: exercise.notes || undefined,
+        sets: exercise.sets.map((set) => ({ ...set })),
+      })),
+    };
+  }, [exercises, sessionId, startedAt, template]);
+  const activeDraftRef = useRef<WorkoutSessionDraft | null>(null);
+  const draftSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disableRemovalPrevention = usePreventRemove(
     shouldPreventRemove,
     ({ repeat }) => {
@@ -172,7 +196,35 @@ export default function WorkoutSessionScreen() {
     Keyboard.dismiss();
   };
 
-  const confirmExit = () => {
+  const persistActiveDraft = async () => {
+    const draft = activeDraftRef.current;
+    if (!draft) return;
+    if (draftSaveTimer.current !== null) {
+      clearTimeout(draftSaveTimer.current);
+      draftSaveTimer.current = null;
+    }
+    try {
+      await saveWorkoutSessionDraft(draft);
+      setDraftSaveError(null);
+    } catch (error) {
+      setDraftSaveError(
+        error instanceof Error ? error.message : 'Kesken olevaa treeniä ei voitu tallentaa.',
+      );
+      throw error;
+    }
+  };
+
+  const confirmExit = async () => {
+    if (isSavingDraft) return;
+    setIsSavingDraft(true);
+    try {
+      await persistActiveDraft();
+    } catch {
+      return;
+    } finally {
+      setIsSavingDraft(false);
+    }
+
     const repeatNavigation = pendingNavigationRepeat.current;
     pendingNavigationRepeat.current = null;
     setShouldPreventRemove(false);
@@ -187,13 +239,56 @@ export default function WorkoutSessionScreen() {
   };
 
   useEffect(() => {
+    if (isLoading || !activeDraft) return;
+
+    const timer = setTimeout(() => {
+      draftSaveTimer.current = null;
+      void saveWorkoutSessionDraft(activeDraft).then(
+        () => setDraftSaveError(null),
+        (error: unknown) =>
+          setDraftSaveError(
+            error instanceof Error ? error.message : 'Kesken olevaa treeniä ei voitu tallentaa.',
+          ),
+      );
+    }, 250);
+    draftSaveTimer.current = timer;
+
+    return () => {
+      clearTimeout(timer);
+      if (draftSaveTimer.current === timer) draftSaveTimer.current = null;
+    };
+  }, [activeDraft, isLoading]);
+
+  useEffect(() => {
+    activeDraftRef.current = activeDraft;
+  }, [activeDraft]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') return;
+      const draft = activeDraftRef.current;
+      if (draft) {
+        void saveWorkoutSessionDraft(draft).catch((error: unknown) =>
+          setDraftSaveError(
+            error instanceof Error ? error.message : 'Kesken olevaa treeniä ei voitu tallentaa.',
+          ),
+        );
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
     let isMounted = true;
 
     async function loadSessionData() {
       try {
         if (!templateId) throw new Error('Treenipohjaa ei löytynyt.');
 
-        const savedTemplates = await loadWorkoutTemplates();
+        const [savedTemplates, savedDraft] = await Promise.all([
+          loadWorkoutTemplates(),
+          loadWorkoutSessionDraft(templateId),
+        ]);
         const savedTemplate = savedTemplates.find((item) => item.id === templateId);
         if (!savedTemplate) throw new Error('Valittu treenipohja ei ole enää tallessa.');
 
@@ -212,37 +307,49 @@ export default function WorkoutSessionScreen() {
         if (isMounted) {
           setTemplate(savedTemplate);
           setExercises(
-            savedTemplate.exerciseIds.map((exerciseId) => {
-              const plan = templatePlans.find((item) => item.exerciseId === exerciseId);
-              return {
-                exerciseId,
-                sets: plan ? toDraftSets(plan.sets) : createDefaultSets(),
-                notes: plan?.notes ?? '',
-              };
-            }),
+            savedDraft
+              ? savedDraft.exercises.map((exercise) => ({
+                  exerciseId: exercise.exerciseId,
+                  notes: exercise.notes ?? '',
+                  sets: exercise.sets.map((set) => ({ ...set })),
+                }))
+              : savedTemplate.exerciseIds.map((exerciseId) => {
+                  const plan = templatePlans.find((item) => item.exerciseId === exerciseId);
+                  return {
+                    exerciseId,
+                    sets: plan ? toDraftSets(plan.sets) : createDefaultSets(),
+                    notes: plan?.notes ?? '',
+                  };
+                }),
           );
-          setStartedAt(new Date().toISOString());
-          setSessionId(createWorkoutSessionId());
+          setStartedAt(savedDraft?.startedAt ?? new Date().toISOString());
+          setSessionId(savedDraft?.sessionId ?? createWorkoutSessionId());
+          setIsLoading(false);
         }
 
-        try {
-          const savedExercises = await loadCustomExercises();
-          if (isMounted) setCustomExercises(savedExercises);
-        } catch (error) {
+        const [customExercisesResult, sessionsResult] = await Promise.allSettled([
+          loadCustomExercises(),
+          loadWorkoutSessions(),
+        ]);
+        if (customExercisesResult.status === 'fulfilled') {
+          if (isMounted) setCustomExercises(customExercisesResult.value);
+        } else {
           if (isMounted) {
             setExerciseLoadError(
-              error instanceof Error ? error.message : 'Omia liikkeitä ei voitu ladata.',
+              customExercisesResult.reason instanceof Error
+                ? customExercisesResult.reason.message
+                : 'Omia liikkeitä ei voitu ladata.',
             );
           }
         }
-
-        try {
-          const savedSessions = await loadWorkoutSessions();
-          if (isMounted) setSessions(savedSessions);
-        } catch (error) {
+        if (sessionsResult.status === 'fulfilled') {
+          if (isMounted) setSessions(sessionsResult.value);
+        } else {
           if (isMounted) {
             setHistoryLoadError(
-              error instanceof Error ? error.message : 'Aiempia treenejä ei voitu ladata.',
+              sessionsResult.reason instanceof Error
+                ? sessionsResult.reason.message
+                : 'Aiempia treenejä ei voitu ladata.',
             );
           }
         }
@@ -430,6 +537,11 @@ export default function WorkoutSessionScreen() {
           item.id === latestTemplate.id ? { ...item, exercisePlans: updatedPlans } : item,
         ),
       );
+      if (draftSaveTimer.current !== null) {
+        clearTimeout(draftSaveTimer.current);
+        draftSaveTimer.current = null;
+      }
+      await clearWorkoutSessionDraft(template.id);
       setShouldPreventRemove(false);
       disableRemovalPrevention();
       router.back();
@@ -506,6 +618,11 @@ export default function WorkoutSessionScreen() {
             {historyLoadError && (
               <Text accessibilityRole="alert" style={styles.warningText}>
                 {historyLoadError}
+              </Text>
+            )}
+            {draftSaveError && (
+              <Text accessibilityRole="alert" style={styles.warningText}>
+                Kesken olevan treenin tallennus epäonnistui: {draftSaveError}
               </Text>
             )}
 
@@ -930,15 +1047,17 @@ export default function WorkoutSessionScreen() {
                     </Text>
                     <Text style={styles.dialogDescription}>
                       {dialog?.type === 'exit'
-                        ? 'Tallentamattomat muutokset katoavat. Haluatko varmasti keskeyttää?'
+                        ? 'Treeni tallennetaan kesken olevaksi, ja voit jatkaa sitä myöhemmin etusivulta.'
                         : `${dialog?.type === 'remove-exercise' ? dialog.exerciseName : 'Liike'} poistetaan vain tästä treenistä. Treenipohja säilyy ennallaan.`}
                     </Text>
                     <View style={styles.dialogActions}>
                       <Pressable
                         accessibilityRole="button"
+                        disabled={isSavingDraft}
                         onPress={closeDialog}
                         style={({ pressed }) => [
                           styles.dialogSecondaryButton,
+                          isSavingDraft && styles.disabledButton,
                           pressed && styles.pressed,
                         ]}>
                         <Text style={styles.dialogSecondaryButtonText}>
@@ -947,9 +1066,11 @@ export default function WorkoutSessionScreen() {
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityState={{ disabled: isSavingDraft }}
+                        disabled={isSavingDraft}
                         onPress={() => {
                           if (dialog?.type === 'exit') {
-                            confirmExit();
+                            void confirmExit();
                           } else if (dialog?.type === 'remove-exercise') {
                             setExercises((current) =>
                               current.filter((item) => item.exerciseId !== dialog.exerciseId),
@@ -962,10 +1083,15 @@ export default function WorkoutSessionScreen() {
                         }}
                         style={({ pressed }) => [
                           styles.dialogDestructiveButton,
+                          isSavingDraft && styles.disabledButton,
                           pressed && styles.pressed,
                         ]}>
                         <Text style={styles.dialogDestructiveButtonText}>
-                          {dialog?.type === 'exit' ? 'Keskeytä treeni' : 'Poista liike'}
+                          {dialog?.type === 'exit'
+                            ? isSavingDraft
+                              ? 'Tallennetaan…'
+                              : 'Keskeytä treeni'
+                            : 'Poista liike'}
                         </Text>
                       </Pressable>
                     </View>
