@@ -11,7 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { useAnimatedRef } from 'react-native-reanimated';
+import Animated, { FadeIn, useAnimatedRef } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Sortable from 'react-native-sortables';
 
@@ -486,7 +486,7 @@ export function WorkoutTemplateForm({
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <Sortable.PortalProvider enabled>
-        <View style={styles.screen}>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.screen}>
           <Animated.ScrollView
             ref={scrollRef}
             contentContainerStyle={styles.content}
@@ -955,7 +955,7 @@ export function WorkoutTemplateForm({
               : 'Pohja tallennetaan tälle laitteelle.'}
           </Text>
           </Animated.ScrollView>
-        </View>
+        </Animated.View>
         <Modal
           animationType="fade"
           onRequestClose={() => setConfirmation(null)}
